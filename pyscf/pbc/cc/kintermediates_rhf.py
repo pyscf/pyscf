@@ -81,10 +81,10 @@ def cc_Fov(t1,t2,eris,kconserv):
 
 ### Eqs. (40)-(41) "lambda"
 
-def Loo(t1,t2,eris,kconserv):
+def Loo(t1,t2,eris,kconserv, Foo=None):
     nkpts, nocc, nvir = t1.shape
     fov = eris.fock[:,:nocc,nocc:]
-    Lki = cc_Foo(t1,t2,eris,kconserv)
+    Lki = cc_Foo(t1,t2,eris,kconserv) if Foo is None else Foo.copy()
     for ki in range(nkpts):
         Lki[ki] += einsum('kc,ic->ki',fov[ki],t1[ki])
         for kl in range(nkpts):
@@ -92,10 +92,10 @@ def Loo(t1,t2,eris,kconserv):
             Lki[ki] +=  -einsum('lkic,lc->ki',eris.ooov[kl,ki,ki],t1[kl])
     return Lki
 
-def Lvv(t1,t2,eris,kconserv):
+def Lvv(t1,t2,eris,kconserv, Fvv=None):
     nkpts, nocc, nvir = t1.shape
     fov = eris.fock[:,:nocc,nocc:]
-    Lac = cc_Fvv(t1,t2,eris,kconserv)
+    Lac = cc_Fvv(t1,t2,eris,kconserv) if Fvv is None else Fvv.copy()
     for ka in range(nkpts):
         Lac[ka] += -einsum('kc,ka->ac',fov[ka],t1[ka])
         for kk in range(nkpts):

@@ -72,8 +72,8 @@ def update_amps(cc, t1, t2, eris):
     Foo = imdk.cc_Foo(t1, t2, eris, kconserv)
     Fvv = imdk.cc_Fvv(t1, t2, eris, kconserv)
     Fov = imdk.cc_Fov(t1, t2, eris, kconserv)
-    Loo = imdk.Loo(t1, t2, eris, kconserv)
-    Lvv = imdk.Lvv(t1, t2, eris, kconserv)
+    Loo = imdk.Loo(t1, t2, eris, kconserv, Foo=Foo)
+    Lvv = imdk.Lvv(t1, t2, eris, kconserv, Fvv=Fvv)
 
     # Move energy terms to the other side
     for k in range(nkpts):
