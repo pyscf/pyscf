@@ -23,7 +23,7 @@ import numpy as np
 import pyscf.pbc.cc.kccsd_rhf
 
 
-from itertools import product
+from itertools import combinations_with_replacement, permutations, product
 from pyscf import lib
 from pyscf.cc import _ccsd
 from pyscf.lib import logger
@@ -89,13 +89,7 @@ def kernel(mycc, eris, t1=None, t2=None, max_memory=2000, verbose=logger.INFO):
 
     mo_energy_occ = [eris.mo_energy[ki][:nocc] for ki in range(nkpts)]
     mo_energy_vir = [eris.mo_energy[ki][nocc:] for ki in range(nkpts)]
-    mo_energy = np.asarray([eris.mo_energy[ki] for ki in range(nkpts)],
-                           dtype=np.double, order='C')
     fov = eris.fock[:, :nocc, nocc:]
-
-    mo_e = mo_energy
-    mo_e_o = mo_energy_occ
-    mo_e_v = mo_energy_vir
 
     # Set up class for k-point conservation
     kconserv = kpts_helper.get_kconserv(cell, kpts)
@@ -106,155 +100,36 @@ def kernel(mycc, eris, t1=None, t2=None, max_memory=2000, verbose=logger.INFO):
     fvo = np.array([x.T for x in fov], dtype=np.complex128, order='C')
     cpu1 = log.timer_debug1('CCSD(T) tmp eri creation', *cpu1)
 
-    #def get_w_old(ki, kj, kk, ka, kb, kc, a0, a1, b0, b1, c0, c1, out=None):
-    #    '''Wijkabc intermediate as described in Scuseria paper before Pijkabc acts'''
-    #    km = kconserv[kc, kk, kb]
-    #    kf = kconserv[kk, kc, kj]
-    #    ret = einsum('kjcf,fiba->abcijk', t2[kk,kj,kc,:,:,c0:c1,:], eris.vovv[kf,ki,kb,:,:,b0:b1,a0:a1].conj())
-    #    ret = ret - einsum('mkbc,jima->abcijk', t2[km,kk,kb,:,:,b0:b1,c0:c1], eris.ooov[kj,ki,km,:,:,:,a0:a1].conj())
-    #    return ret
+    def contract_t3Tv(kpt_indices, orb_indices, w, v):
+        # Retain one packed copy of each input slice for the entire occupied group.
+        packed = {}
+        ptrs = []
+        for kpt in kpt_indices:
+            vvop, vooo, t2_vvop, t2_vooo = get_data_slices(kpt, orb_indices, kconserv)
+            inputs = ([(eris_vvop, index) for index in vvop]
+                      + [(eris_vooo_C, index) for index in vooo]
+                      + [(t2T, index) for pair in zip(t2_vvop, t2_vooo) for index in pair])
+            for tensor, index in inputs:
+                key = (id(tensor), tuple(s.indices(n) if isinstance(s, slice) else s
+                                         for s, n in zip(index, tensor.shape)))
+                block = packed.get(key)
+                if block is None:
+                    block = packed[key] = np.asarray(tensor[tuple(index)],
+                                                     dtype=np.complex128, order='C')
+                ptrs.append(block.ctypes.data)
+        data_ptrs = (ctypes.c_void_p * len(ptrs))(*ptrs)
+        mo_offset = np.asarray(kpt_indices, dtype=np.int32, order='C')
+        slices = np.asarray(orb_indices, dtype=np.int32)
 
-    def get_w(ki, kj, kk, ka, kb, kc, a0, a1, b0, b1, c0, c1):
-        '''Wijkabc intermediate as described in Scuseria paper before Pijkabc acts
-
-        Uses transposed eris for fast data access.'''
-        km = kconserv[kc, kk, kb]
-        kf = kconserv[kk, kc, kj]
-        out = einsum('cfjk,abif->abcijk', t2T[kc,kf,kj,c0:c1,:,:,:], eris_vvop[ka,kb,ki,a0:a1,b0:b1,:,nocc:])
-        out = out - einsum('cbmk,aijm->abcijk', t2T[kc,kb,km,c0:c1,b0:b1,:,:], eris_vooo_C[ka,ki,kj,a0:a1,:,:,:])
-        return out
-
-    def get_permuted_w(ki, kj, kk, ka, kb, kc, orb_indices):
-        '''Pijkabc operating on Wijkabc intermediate as described in Scuseria paper'''
-        a0, a1, b0, b1, c0, c1 = orb_indices
-        out = get_w(ki, kj, kk, ka, kb, kc, a0, a1, b0, b1, c0, c1)
-        out = out + get_w(kj, kk, ki, kb, kc, ka, b0, b1, c0, c1, a0, a1).transpose(2,0,1,5,3,4)
-        out = out + get_w(kk, ki, kj, kc, ka, kb, c0, c1, a0, a1, b0, b1).transpose(1,2,0,4,5,3)
-        out = out + get_w(ki, kk, kj, ka, kc, kb, a0, a1, c0, c1, b0, b1).transpose(0,2,1,3,5,4)
-        out = out + get_w(kk, kj, ki, kc, kb, ka, c0, c1, b0, b1, a0, a1).transpose(2,1,0,5,4,3)
-        out = out + get_w(kj, ki, kk, kb, ka, kc, b0, b1, a0, a1, c0, c1).transpose(1,0,2,4,3,5)
-        return out
-
-    def get_rw(ki, kj, kk, ka, kb, kc, orb_indices):
-        '''R operating on Wijkabc intermediate as described in Scuseria paper'''
-        a0, a1, b0, b1, c0, c1 = orb_indices
-        ret = (4. * get_permuted_w(ki,kj,kk,ka,kb,kc,orb_indices) +
-               1. * get_permuted_w(kj,kk,ki,ka,kb,kc,orb_indices).transpose(0,1,2,5,3,4) +
-               1. * get_permuted_w(kk,ki,kj,ka,kb,kc,orb_indices).transpose(0,1,2,4,5,3) -
-               2. * get_permuted_w(ki,kk,kj,ka,kb,kc,orb_indices).transpose(0,1,2,3,5,4) -
-               2. * get_permuted_w(kk,kj,ki,ka,kb,kc,orb_indices).transpose(0,1,2,5,4,3) -
-               2. * get_permuted_w(kj,ki,kk,ka,kb,kc,orb_indices).transpose(0,1,2,4,3,5))
-        return ret
-
-    #def get_v_old(ki, kj, kk, ka, kb, kc, a0, a1, b0, b1, c0, c1):
-    #    '''Vijkabc intermediate as described in Scuseria paper'''
-    #    km = kconserv[ki,ka,kj]
-    #    kf = kconserv[ki,ka,kj]
-    #    out = np.zeros((a1-a0,b1-b0,c1-c0) + (nocc,)*3, dtype=dtype)
-    #    if kk == kc:
-    #        out = out + einsum('kc,ijab->abcijk', 0.5*t1[kk,:,c0:c1], eris.oovv[ki,kj,ka,:,:,a0:a1,b0:b1].conj())
-    #        out = out + einsum('kc,ijab->abcijk', 0.5*fov[kk,:,c0:c1], t2[ki,kj,ka,:,:,a0:a1,b0:b1])
-    #    return out
-
-    def get_v(ki, kj, kk, ka, kb, kc, a0, a1, b0, b1, c0, c1):
-        '''Vijkabc intermediate as described in Scuseria paper'''
-        #km = kconserv[ki,ka,kj]
-        #kf = kconserv[ki,ka,kj]
-        out = np.zeros((a1-a0,b1-b0,c1-c0) + (nocc,)*3, dtype=dtype)
-        if kk == kc:
-            out = out + einsum('ck,baji->abcijk', 0.5*t1T[kk,c0:c1,:], eris_vvop[kb,ka,kj,b0:b1,a0:a1,:,:nocc])
-            # We see this is the same t2T term needed for the `w` contraction:
-            #     einsum('cbmk,aijm->abcijk', t2T[kc,kb,km,c0:c1,b0:b1], eris_vooo_C[ka,ki,kj,a0:a1])
-            #
-            # For the kpoint indices [kk,ki,kj,kc,ka,kb] we have that we need
-            #     t2T[kb,ka,km], where km = kconserv[kb,kj,ka]
-            # The remaining k-point not used in t2T, i.e. kc, has the condition kc == kk in the case of
-            # get_v.  So, we have from 3-particle conservation
-            #     (kk-kc) + ki + kj - ka - kb = 0,
-            # i.e. ki = km.
-            out = out + einsum('ck,baij->abcijk', 0.5*fvo[kk,c0:c1,:], t2T[kb,ka,ki,b0:b1,a0:a1,:,:])
-        return out
-
-    def get_permuted_v(ki, kj, kk, ka, kb, kc, orb_indices):
-        '''Pijkabc operating on Vijkabc intermediate as described in Scuseria paper'''
-        a0, a1, b0, b1, c0, c1 = orb_indices
-        ret = get_v(ki, kj, kk, ka, kb, kc, a0, a1, b0, b1, c0, c1)
-        ret = ret + get_v(kj, kk, ki, kb, kc, ka, b0, b1, c0, c1, a0, a1).transpose(2,0,1,5,3,4)
-        ret = ret + get_v(kk, ki, kj, kc, ka, kb, c0, c1, a0, a1, b0, b1).transpose(1,2,0,4,5,3)
-        ret = ret + get_v(ki, kk, kj, ka, kc, kb, a0, a1, c0, c1, b0, b1).transpose(0,2,1,3,5,4)
-        ret = ret + get_v(kk, kj, ki, kc, kb, ka, c0, c1, b0, b1, a0, a1).transpose(2,1,0,5,4,3)
-        ret = ret + get_v(kj, ki, kk, kb, ka, kc, b0, b1, a0, a1, c0, c1).transpose(1,0,2,4,3,5)
-        return ret
-
-    def contract_t3Tv(kpt_indices, orb_indices, data):
-        '''Calculate t3T(ransposed) array using C driver.'''
-        ki, kj, kk, ka, kb, kc = kpt_indices
-        a0, a1, b0, b1, c0, c1 = orb_indices
-        slices = np.array([a0, a1, b0, b1, c0, c1], dtype=np.int32)
-
-        mo_offset = np.array([ki,kj,kk,ka,kb,kc], dtype=np.int32)
-
-        vvop_ab = np.asarray(data[0][0], dtype=np.complex128, order='C')
-        vvop_ac = np.asarray(data[0][1], dtype=np.complex128, order='C')
-        vvop_ba = np.asarray(data[0][2], dtype=np.complex128, order='C')
-        vvop_bc = np.asarray(data[0][3], dtype=np.complex128, order='C')
-        vvop_ca = np.asarray(data[0][4], dtype=np.complex128, order='C')
-        vvop_cb = np.asarray(data[0][5], dtype=np.complex128, order='C')
-
-        vooo_aj = np.asarray(data[1][0], dtype=np.complex128, order='C')
-        vooo_ak = np.asarray(data[1][1], dtype=np.complex128, order='C')
-        vooo_bi = np.asarray(data[1][2], dtype=np.complex128, order='C')
-        vooo_bk = np.asarray(data[1][3], dtype=np.complex128, order='C')
-        vooo_ci = np.asarray(data[1][4], dtype=np.complex128, order='C')
-        vooo_cj = np.asarray(data[1][5], dtype=np.complex128, order='C')
-
-        t2T_cj = np.asarray(data[2][0], dtype=np.complex128, order='C')
-        t2T_bk = np.asarray(data[2][1], dtype=np.complex128, order='C')
-        t2T_ci = np.asarray(data[2][2], dtype=np.complex128, order='C')
-        t2T_ak = np.asarray(data[2][3], dtype=np.complex128, order='C')
-        t2T_bi = np.asarray(data[2][4], dtype=np.complex128, order='C')
-        t2T_aj = np.asarray(data[2][5], dtype=np.complex128, order='C')
-
-        t2T_cb = np.asarray(data[3][0], dtype=np.complex128, order='C')
-        t2T_bc = np.asarray(data[3][1], dtype=np.complex128, order='C')
-        t2T_ca = np.asarray(data[3][2], dtype=np.complex128, order='C')
-        t2T_ac = np.asarray(data[3][3], dtype=np.complex128, order='C')
-        t2T_ba = np.asarray(data[3][4], dtype=np.complex128, order='C')
-        t2T_ab = np.asarray(data[3][5], dtype=np.complex128, order='C')
-
-        data = [vvop_ab, vvop_ac, vvop_ba, vvop_bc, vvop_ca, vvop_cb,
-                vooo_aj, vooo_ak, vooo_bi, vooo_bk, vooo_ci, vooo_cj,
-                t2T_cj, t2T_cb, t2T_bk, t2T_bc, t2T_ci, t2T_ca, t2T_ak,
-                t2T_ac, t2T_bi, t2T_ba, t2T_aj, t2T_ab]
-        data_ptrs = [x.ctypes.data_as(ctypes.c_void_p) for x in data]
-        data_ptrs = (ctypes.c_void_p*24)(*data_ptrs)
-
-        a0, a1, b0, b1, c0, c1 = task
-        t3Tw = np.empty((a1-a0,b1-b0,c1-c0) + (nocc,)*3, dtype=np.complex128, order='C')
-        t3Tv = np.empty((a1-a0,b1-b0,c1-c0) + (nocc,)*3, dtype=np.complex128, order='C')
-
-        drv = _ccsd.libcc.CCsd_zcontract_t3T
-        drv(t3Tw.ctypes.data_as(ctypes.c_void_p),
-            t3Tv.ctypes.data_as(ctypes.c_void_p),
-            mo_e.ctypes.data_as(ctypes.c_void_p),
+        drv = _ccsd.libcc.CCsd_zcontract_t3T_batch
+        drv(w.ctypes.data_as(ctypes.c_void_p),
+            v.ctypes.data_as(ctypes.c_void_p),
             t1T.ctypes.data_as(ctypes.c_void_p),
             fvo.ctypes.data_as(ctypes.c_void_p),
-            ctypes.c_int(nocc), ctypes.c_int(nvir),
-            ctypes.c_int(nkpts),
+            ctypes.c_int(nocc), ctypes.c_int(nvir), ctypes.c_int(nkpts),
             mo_offset.ctypes.data_as(ctypes.c_void_p),
             slices.ctypes.data_as(ctypes.c_void_p),
-            data_ptrs)
-        return t3Tw, t3Tv
-
-    def get_data(kpt_indices):
-        idx_args = get_data_slices(kpt_indices, task, kconserv)
-        vvop_indices, vooo_indices, t2T_vvop_indices, t2T_vooo_indices = idx_args
-        vvop_data = [eris_vvop[tuple(x)] for x in vvop_indices]
-        vooo_data = [eris_vooo_C[tuple(x)] for x in vooo_indices]
-        t2T_vvop_data = [t2T[tuple(x)] for x in t2T_vvop_indices]
-        t2T_vooo_data = [t2T[tuple(x)] for x in t2T_vooo_indices]
-        data = [vvop_data, vooo_data, t2T_vvop_data, t2T_vooo_data]
-        return data
+            data_ptrs, ctypes.c_int(len(kpt_indices)))
 
     energy_t = 0.0
 
@@ -264,7 +139,7 @@ def kernel(mycc, eris, t1=None, t2=None, max_memory=2000, verbose=logger.INFO):
     mem_now = lib.current_memory()[0]
     max_memory = max(0, mycc.max_memory - mem_now)
     blkmin = 4
-    # temporary t3 array is size:    2 * nkpts**3 * blksize**3 * nocc**3 * 16
+    # Bound the W and V tiles by the existing workspace budget.
     vir_blksize = min(nvir, max(blkmin, int((max_memory*.9e6/16/nocc**3/nkpts**3/2)**(1./3))))
     tasks = []
     log.debug('max_memory %d MB (%d MB in use)', max_memory, mem_now)
@@ -274,38 +149,38 @@ def kernel(mycc, eris, t1=None, t2=None, max_memory=2000, verbose=logger.INFO):
             for c0, c1 in lib.prange(0, nvir, vir_blksize):
                 tasks.append((a0,a1,b0,b1,c0,c1))
 
+    occupied_kpts = np.arange(nkpts)
+    occupied_permutations = tuple(permutations(range(3)))
     for ka in range(nkpts):
         for kb in range(ka+1):
-            for task_id, task in enumerate(tasks):
-                a0,a1,b0,b1,c0,c1 = task
-                my_permuted_w = np.zeros((nkpts,)*3 + (a1-a0,b1-b0,c1-c0) + (nocc,)*3, dtype=dtype)
-                my_permuted_v = np.zeros((nkpts,)*3 + (a1-a0,b1-b0,c1-c0) + (nocc,)*3, dtype=dtype)
-                for ki, kj, kk in product(range(nkpts), repeat=3):
-                    # Find momentum conservation condition for triples
-                    # amplitude t3ijkabc
-                    kc = kpts_helper.get_kconserv3(cell, kpts, [ki, kj, kk, ka, kb])
-                    if not (ka >= kb and kb >= kc):
-                        continue
+            kc_table = kpts_helper.get_kconserv3(
+                cell, kpts, [occupied_kpts, occupied_kpts, occupied_kpts, ka, kb])
+            groups = []
+            for canonical in combinations_with_replacement(range(nkpts), 3):
+                kc = kc_table[canonical]
+                if kc > kb:
+                    continue
+                # R acts only on the occupied indices, so all its operands
+                # belong to the same group at fixed virtual momentum and tile.
+                group = {}
+                for axes in occupied_permutations:
+                    ijk = tuple(canonical[axis] for axis in axes)
+                    group.setdefault(ijk, axes)
+                groups.append((kc, canonical, group))
 
-                    kpt_indices = [ki,kj,kk,ka,kb,kc]
-                    data = get_data(kpt_indices)
-                    t3Tw, t3Tv = contract_t3Tv(kpt_indices, task, data)
-                    my_permuted_w[ki,kj,kk] = t3Tw
-                    my_permuted_v[ki,kj,kk] = t3Tv
-                    #my_permuted_w[ki,kj,kk] = get_permuted_w(ki,kj,kk,ka,kb,kc,task)
-                    #my_permuted_v[ki,kj,kk] = get_permuted_v(ki,kj,kk,ka,kb,kc,task)
-
-                for ki, kj, kk in product(range(nkpts), repeat=3):
-                    # eigenvalue denominator: e(i) + e(j) + e(k)
-                    eijk = _get_epqr([0,nocc,ki,mo_e_o,nonzero_opadding],
-                                     [0,nocc,kj,mo_e_o,nonzero_opadding],
-                                     [0,nocc,kk,mo_e_o,nonzero_opadding])
-
-                    # Find momentum conservation condition for triples
-                    # amplitude t3ijkabc
-                    kc = kpts_helper.get_kconserv3(cell, kpts, [ki, kj, kk, ka, kb])
-                    if not (ka >= kb and kb >= kc):
-                        continue
+            max_group_size = max(len(group) for _, _, group in groups)
+            for task in tasks:
+                a0, a1, b0, b1, c0, c1 = task
+                shape = (max_group_size, a1-a0, b1-b0, c1-c0, nocc, nocc, nocc)
+                w = np.empty(shape, dtype=np.complex128)
+                v = np.empty_like(w)
+                virtual_denominators = {}
+                for kc, canonical, group in groups:
+                    count = len(group)
+                    kpt_indices = [(*ijk, ka, kb, kc) for ijk in group]
+                    contract_t3Tv(kpt_indices, task, w, v)
+                    permuted_w = dict(zip(group, w[:count].astype(dtype, copy=False)))
+                    permuted_v = v[:count].astype(dtype, copy=False)
 
                     if ka == kb and kb == kc:
                         symm_kpt = 1.
@@ -314,21 +189,27 @@ def kernel(mycc, eris, t1=None, t2=None, max_memory=2000, verbose=logger.INFO):
                     else:
                         symm_kpt = 6.
 
-                    eabc = _get_epqr([a0,a1,ka,mo_e_v,nonzero_vpadding],
-                                     [b0,b1,kb,mo_e_v,nonzero_vpadding],
-                                     [c0,c1,kc,mo_e_v,nonzero_vpadding],
-                                     fac=[-1.,-1.,-1.])
-                    eijkabc = (eijk[None,None,None,:,:,:] + eabc[:,:,:,None,None,None])
+                    if kc not in virtual_denominators:
+                        virtual_denominators[kc] = _get_epqr(
+                            [a0, a1, ka, mo_energy_vir, nonzero_vpadding],
+                            [b0, b1, kb, mo_energy_vir, nonzero_vpadding],
+                            [c0, c1, kc, mo_energy_vir, nonzero_vpadding],
+                            fac=[-1., -1., -1.])
+                    eabc = virtual_denominators[kc]
+                    eijk = _get_epqr(*[[0, nocc, k, mo_energy_occ, nonzero_opadding]
+                                       for k in canonical])
 
-                    pwijk = my_permuted_w[ki,kj,kk] + my_permuted_v[ki,kj,kk]
-                    rwijk = (4. * my_permuted_w[ki,kj,kk] +
-                             1. * my_permuted_w[kj,kk,ki].transpose(0,1,2,5,3,4) +
-                             1. * my_permuted_w[kk,ki,kj].transpose(0,1,2,4,5,3) -
-                             2. * my_permuted_w[ki,kk,kj].transpose(0,1,2,3,5,4) -
-                             2. * my_permuted_w[kk,kj,ki].transpose(0,1,2,5,4,3) -
-                             2. * my_permuted_w[kj,ki,kk].transpose(0,1,2,4,3,5))
-                    rwijk = rwijk / eijkabc
-                    energy_t += symm_kpt * einsum('abcijk,abcijk', rwijk, pwijk.conj())
+                    for ((ki, kj, kk), axes), vijk in zip(group.items(), permuted_v):
+                        eijkabc = eijk.transpose(axes)[None, None, None] + eabc[:, :, :, None, None, None]
+                        pwijk = permuted_w[ki, kj, kk] + vijk
+                        rwijk = (4. * permuted_w[ki, kj, kk] +
+                                 permuted_w[kj, kk, ki].transpose(0, 1, 2, 5, 3, 4) +
+                                 permuted_w[kk, ki, kj].transpose(0, 1, 2, 4, 5, 3) -
+                                 2. * permuted_w[ki, kk, kj].transpose(0, 1, 2, 3, 5, 4) -
+                                 2. * permuted_w[kk, kj, ki].transpose(0, 1, 2, 5, 4, 3) -
+                                 2. * permuted_w[kj, ki, kk].transpose(0, 1, 2, 4, 3, 5))
+                        rwijk = rwijk / eijkabc
+                        energy_t += symm_kpt * einsum('abcijk,abcijk', rwijk, pwijk.conj())
 
     energy_t *= (1. / 3)
     energy_t /= nkpts
