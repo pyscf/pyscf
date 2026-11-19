@@ -268,25 +268,7 @@ def compute_amplitudes(myadc, eris):
         eris_ovvo = eris.ovvo
         eris_oovv = eris.oovv
 
-        if isinstance(eris.vvvv, np.ndarray):
-            eris_vvvv = eris.vvvv.reshape(nkpts, nkpts, nkpts, nvir * nvir, nvir * nvir)
-            t2_1_a = t2_1[:].reshape(nkpts, nkpts, nkpts, nocc * nocc, nvir * nvir)
-        for ka, kb, kc in kpts_helper.loop_kkk(nkpts):
-            kd = kconserv[ka, kc, kb]
-            if isinstance(eris.vvvv, np.ndarray):
-                for ki in range(nkpts):
-                    kj = kconserv[ka, ki, kb]
-                    if ki > kj or (ki == kj and ka > kb):
-                        continue
-                    value = np.dot(t2_1_a[ki, kj, kc],
-                                   eris_vvvv[kc, kd, ka].conj()).reshape(nocc, nocc, nvir, nvir)
-                    t2_1_vvvv[ki, kj, ka] += value
-                    if ki != kj or ka != kb:
-                        t2_1_vvvv[kj, ki, kb] += value.transpose(1, 0, 3, 2)
-            elif eris.vvvv is None:
-                contract_ladder(myadc, t2_1, t2_1_vvvv, eris.Lvv, ka, kb, kc)
-            else:
-                contract_ladder(myadc, t2_1, t2_1_vvvv, eris.vvvv, ka, kb, kc)
+        _build_t2_ladder(myadc, t2_1, eris, t2_1_vvvv, kconserv)
 
         t2_2 = np.array(t2_1_vvvv, copy=True)
 
@@ -395,36 +377,75 @@ def compute_energy(myadc, t2, eris):
     return emp2
 
 
-def contract_ladder(myadc, t2_1, t2_1_vvvv, vvvv, ka, kb, kc):
-    nocc = myadc.nocc
-    nmo = myadc.nmo
-    nvir = nmo - nocc
-    nkpts = myadc.nkpts
-    kconserv = myadc.khelper.kconserv
-    kd = kconserv[ka, kc, kb]
-    chnk_size = myadc.chnk_size
-    if chnk_size is None:
-        chnk_size = myadc.get_chnk_size()
-    chnk_size = min(chnk_size, nvir)
-    a = 0
-    if isinstance(vvvv, np.ndarray):
-        vv1 = vvvv[kc, ka]
-        vv2 = vvvv[kd, kb]
-    for p in range(0, nvir, chnk_size):
-        if isinstance(vvvv, np.ndarray):
-            vvvv_p = dfadc.get_vvvv_df(myadc, vv1, vv2, p, chnk_size) / nkpts
-        else:
-            vvvv_p = vvvv[ka, kb, kc, p:p + chnk_size, :, :, :]
-        vvvv_p = vvvv_p.reshape(-1, nvir * nvir).conj()
-        k = vvvv_p.shape[0]
-        for ki in range(nkpts):
-            kj = kconserv[ka, ki, kb]
-            if ki > kj or (ki == kj and ka > kb):
-                continue
-            t_amp = np.ascontiguousarray(t2_1[ki, kj, kc].reshape(nocc * nocc, nvir * nvir))
-            value = np.dot(t_amp[:, a:a + k], vvvv_p).reshape(nocc, nocc, nvir, nvir)
-            t2_1_vvvv[ki, kj, ka] += value
+def _build_t2_ladder(myadc, t2_1, eris, out, kconserv):
+    nkpts, _, _, nocc, _, nvir, _ = t2_1.shape
+    if nocc == 0 or nvir == 0:
+        return
+
+    vvvv = eris.vvvv
+    incore = isinstance(vvvv, np.ndarray)
+    if incore:
+        chunk_size = nvir
+    else:
+        chunk_size = myadc.chnk_size
+        if chunk_size is None:
+            chunk_size = myadc.get_chnk_size()
+        chunk_size = min(chunk_size, nvir)
+
+    integral_dtype = eris.Lvv[0, 0].dtype if vvvv is None else vvvv.dtype
+    itemsize = np.result_type(t2_1.dtype, integral_dtype).itemsize
+    available = (myadc.max_memory - lib.current_memory()[0]) * 1e6
+    integral_bytes = 2 * chunk_size * nvir**3 * itemsize
+    pair_bytes = nocc**2 * nvir**2 * itemsize
+    # Size the packed amplitudes, accumulators, and GEMM workspace per pair.
+    batch_size = max(1, min(nkpts, int((available - integral_bytes - pair_bytes) / (4 * pair_bytes))))
+    shape = (batch_size, nocc, nocc, nvir, nvir)
+    amplitude_buffer = np.empty(shape, dtype=t2_1.dtype)
+    result_buffer = np.empty(shape, dtype=out.dtype)
+
+    for ka, kb in np.ndindex(nkpts, nkpts):
+        pairs = [(ki, kj) for ki, kj in enumerate(kconserv[ka, :, kb])
+                 if ki < kj or (ki == kj and ka <= kb)]
+        if not pairs:
+            continue
+        # When the representatives fit, keep their sums until all kc have
+        # contributed. Otherwise use their output blocks as backing storage.
+        cached = len(pairs) <= batch_size
+        if cached:
+            result_buffer[:len(pairs)].fill(0)
+
+        for kc in range(nkpts):
+            kd = kconserv[ka, kc, kb]
+            for p0, p1 in lib.prange(0, nvir, chunk_size):
+                if vvvv is None:
+                    tile = dfadc.get_vvvv_df(myadc, eris.Lvv[kc, ka], eris.Lvv[kd, kb],
+                                            p0, chunk_size) / nkpts
+                elif incore:
+                    tile = vvvv[kc, kd, ka]
+                else:
+                    tile = vvvv[ka, kb, kc, p0:p1]
+                tile = tile.reshape(-1, nvir**2).conj()
+                for i0, i1 in lib.prange(0, len(pairs), batch_size):
+                    batch = pairs[i0:i1]
+                    amplitudes = amplitude_buffer[:len(batch)]
+                    blocks = result_buffer[:len(batch)]
+                    if p0 == 0 or not cached:
+                        for i, (ki, kj) in enumerate(batch):
+                            amplitudes[i] = t2_1[ki, kj, kc]
+                    if not cached:
+                        for i, (ki, kj) in enumerate(batch):
+                            blocks[i] = out[ki, kj, ka]
+                    packed = amplitudes.reshape(-1, nvir**2)
+                    result = blocks.reshape(-1, nvir**2)
+                    result += np.dot(packed[:, p0*nvir:p1*nvir], tile)
+                    if not cached:
+                        for (ki, kj), block in zip(batch, blocks):
+                            out[ki, kj, ka] = block
+                del tile
+
+        for i, (ki, kj) in enumerate(pairs):
+            if cached:
+                out[ki, kj, ka] = result_buffer[i]
             if ki != kj or ka != kb:
-                t2_1_vvvv[kj, ki, kb] += value.transpose(1, 0, 3, 2)
-        a += k
-        del vvvv_p
+                block = result_buffer[i] if cached else out[ki, kj, ka]
+                out[kj, ki, kb] = block.transpose(1, 0, 3, 2)
