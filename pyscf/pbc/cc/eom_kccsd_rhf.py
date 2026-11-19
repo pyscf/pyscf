@@ -1526,19 +1526,22 @@ class _IMDS:
 
         log.timer('EOM-CCSD shared one-electron intermediates', *cput0)
 
+    def _shared_2e_buffers(self):
+        nkpts, nocc, nvir = self.t1.shape
+        ovov_shape = (nkpts, nkpts, nkpts, nocc, nvir, nocc, nvir)
+        ovvo_shape = (nkpts, nkpts, nkpts, nocc, nvir, nvir, nocc)
+        if self._fimd is None:
+            return np.empty(ovov_shape, dtype=self.t1.dtype), np.empty(ovvo_shape, dtype=self.t1.dtype)
+        return (self._fimd.create_dataset('ovov', ovov_shape, dtype=self.t1.dtype),
+                self._fimd.create_dataset('ovvo', ovvo_shape, dtype=self.t1.dtype))
+
     def _make_shared_2e(self):
         cput0 = (logger.process_clock(), logger.perf_counter())
         log = logger.Logger(self.stdout, self.verbose)
 
         t1, t2, eris = self.t1, self.t2, self.eris
         kconserv = self.kconserv
-
-        if self._fimd is not None:
-            nkpts, nocc, nvir = t1.shape
-            ovov_dest = self._fimd.create_dataset('ovov', (nkpts, nkpts, nkpts, nocc, nvir, nocc, nvir), t1.dtype.char)
-            ovvo_dest = self._fimd.create_dataset('ovvo', (nkpts, nkpts, nkpts, nocc, nvir, nvir, nocc), t1.dtype.char)
-        else:
-            ovov_dest = ovvo_dest = None
+        ovov_dest, ovvo_dest = self._shared_2e_buffers()
 
         # 2 virtuals
         self.Wovov = imd.Wovov(t1, t2, eris, kconserv, ovov_dest)
@@ -1594,9 +1597,9 @@ class _IMDS:
 
     def make_ea(self, ea_partition=None):
         self._make_shared_1e()
-        if self._made_shared_2e is False and ea_partition != 'mp':
-            self._make_shared_2e()
-            self._made_shared_2e = True
+        shared_out = None
+        if not self._made_shared_2e and ea_partition != 'mp':
+            shared_out = self._shared_2e_buffers()
 
         cput0 = (logger.process_clock(), logger.perf_counter())
         log = logger.Logger(self.stdout, self.verbose)
@@ -1604,25 +1607,27 @@ class _IMDS:
         t1, t2, eris = self.t1, self.t2, self.eris
         kconserv = self.kconserv
 
+        vovv_dest = vvvo_dest = None
         if self._fimd is not None:
             nkpts, nocc, nvir = t1.shape
             vovv_dest = self._fimd.create_dataset('vovv', (nkpts, nkpts, nkpts, nvir, nocc, nvir, nvir), t1.dtype.char)
             vvvo_dest = self._fimd.create_dataset('vvvo', (nkpts, nkpts, nkpts, nvir, nvir, nvir, nocc), t1.dtype.char)
-            if eris.vvvv is not None:
-                vvvv_dest = self._fimd.create_dataset('vvvv', (nkpts, nkpts, nkpts, nvir, nvir, nvir, nvir), t1.dtype.char)
-        else:
-            vovv_dest = vvvo_dest = vvvv_dest = None
 
-        # 3 or 4 virtuals
         self.Wvovv = imd.Wvovv(t1, t2, eris, kconserv, vovv_dest)
-        if ea_partition == 'mp' and np.all(t1 == 0):
-            self.Wvvvo = imd.Wvvvo(t1, t2, eris, kconserv, vvvo_dest)
-        else:
-            if eris.vvvv is None:
-                self.Wvvvv = None
-            else:
-                self.Wvvvv = imd.Wvvvv(t1, t2, eris, kconserv, vvvv_dest)
-            self.Wvvvo = imd.Wvvvo(t1, t2, eris, kconserv, self.Wvvvv, vvvo_dest)
+        wvvvv = None
+        if ea_partition != 'mp' or np.any(t1 != 0):
+            if eris.vvvv is not None:
+                vvvv_dest = None
+                if self._fimd is not None:
+                    vvvv_dest = self._fimd.create_dataset('vvvv', eris.vvvv.shape, t1.dtype.char)
+                wvvvv = imd.Wvvvv(t1, t2, eris, kconserv, vvvv_dest)
+            self.Wvvvv = wvvvv
+        self.Wvvvo = imd.Wvvvo(t1, t2, eris, kconserv, wvvvv, vvvo_dest,
+                              Fov=self.Fov, shared_out=shared_out)
+        if shared_out is not None:
+            self.Wovov, self.Wovvo = shared_out
+            self.Woovv = eris.oovv
+            self._made_shared_2e = True
         self.made_ea_imds = True
         log.timer('EOM-CCSD EA intermediates', *cput0)
 
