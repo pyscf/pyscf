@@ -427,6 +427,74 @@ class EOMIP_Ta(EOMIP):
 # EOM-EA-CCSD
 ########################################
 
+def _uses_df_ladder(imds):
+    return imds.Wvvvv is None and getattr(imds.eris, 'Lpv', None) is not None
+
+
+def _add_df_ladder(imds, kshift, r2, Hr2, max_memory, left=False):
+    t1, t2 = imds.t1, imds.t2
+    nkpts, nocc, nvir = t1.shape
+    Lpv = imds.eris.Lpv
+    kconserv = imds.kconserv
+    if not r2.size:
+        return
+
+    # Two dressed factors and two layouts of the half-transformed trial block.
+    itemsize = np.result_type(Lpv[0, 0].dtype, t1.dtype, r2.dtype).itemsize
+    bytes_per_aux = 2 * (1 + nocc) * nvir**2 * itemsize
+    available = (max_memory - lib.current_memory()[0]) * 1e6 - 3 * nocc * nvir**2 * itemsize
+    # Keep the auxiliary work arrays within the size of the replaced Wvvvv block.
+    workspace = min(available, nvir**4 * itemsize)
+    aux_block = max(1, int(workspace / bytes_per_aux))
+
+    first, second = (t2, imds.Woovv) if left else (imds.Woovv, t2)
+    for kj in range(nkpts):
+        # At fixed total pair momentum the occupied-pair term factors
+        # across all input and output virtual momenta.
+        for km in range(nkpts):
+            kl = kconserv[kshift, km, kj]
+            ml_j = einsum('mlcd,jcd->mlj', first[km, kl, 0], r2[kj, 0])
+            for kc in range(1, nkpts):
+                ml_j += einsum('mlcd,jcd->mlj', first[km, kl, kc], r2[kj, kc])
+            for ka in range(nkpts):
+                Hr2[kj, ka] += einsum('mlab,mlj->jab', second[km, kl, ka], ml_j)
+
+        # The left operator transposes both virtual factors without conjugating.
+        partners = kconserv[kshift, :, kj]
+        for kin in range(nkpts):
+            trial = np.ascontiguousarray(r2[kj, kin].transpose(1, 0, 2))
+            trial = trial.reshape(nvir, nocc*nvir)
+            for kout in range(nkpts):
+                ka, kc = (kin, kout) if left else (kout, kin)
+                kb, kd = partners[ka], partners[kc]
+                la, lb = Lpv[ka, kc], Lpv[kb, kd]
+                out = Hr2[kj, kout].reshape(nocc*nvir, nvir)
+                for p0, p1 in lib.prange(0, len(la), aux_block):
+                    A = imd._dressed_Lvv(t1[ka], la[p0:p1])
+                    B = imd._dressed_Lvv(t1[kb], lb[p0:p1])
+                    if left:
+                        A = np.ascontiguousarray(A.transpose(0, 2, 1))
+                    else:
+                        B = np.ascontiguousarray(B.transpose(0, 2, 1))
+                    tmp = A.reshape(-1, nvir) @ trial
+                    tmp = tmp.reshape(p1-p0, nvir, nocc, nvir).transpose(2, 1, 0, 3)
+                    tmp = np.ascontiguousarray(tmp).reshape(nocc*nvir, -1)
+                    out += (tmp @ B.reshape(-1, nvir)) / nkpts
+                    del A, B, tmp
+
+
+def _df_ladder_diag(imds, ka, kb):
+    t1, t2 = imds.t1, imds.t2
+    Lpv = imds.eris.Lpv
+    diag_a = imd._dressed_Lvv_diag(t1[ka], Lpv[ka, ka])
+    diag_b = imd._dressed_Lvv_diag(t1[kb], Lpv[kb, kb])
+    diag = diag_a.T @ diag_b / len(t1)
+    for km in range(len(t1)):
+        kl = imds.kconserv[ka, km, kb]
+        diag += einsum('mlab,mlab->ab', imds.Woovv[km, kl, ka], t2[km, kl, ka])
+    return diag
+
+
 def eaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
     # Ref: Nooijen and Bartlett, J. Chem. Phys. 102, 3629 (1994) Eqs.(30)-(31)
     if imds is None: imds = eom.make_imds()
@@ -475,6 +543,9 @@ def eaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
         diag_matrix2 = eom.vector_to_amplitudes(diag, nmo, nocc)[1]
         Hr2 += diag_matrix2 * r2
     else:
+        df_ladder = _uses_df_ladder(imds)
+        if df_ladder:
+            _add_df_ladder(imds, kshift, r2, Hr2, eom.max_memory)
         for kj in range(nkpts):
             for ka in range(nkpts):
                 kb = kconserv[kshift, ka, kj]
@@ -482,9 +553,10 @@ def eaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
                 Hr2[kj, ka] += einsum('ac,jcb->jab', imds.Lvv[ka], r2[kj, ka])
                 Hr2[kj, ka] += einsum('bd,jad->jab', imds.Lvv[kb], r2[kj, ka])
                 for kd in range(nkpts):
-                    kc = kconserv[ka, kd, kb]
-                    Wvvvv = imds.get_Wvvvv(ka, kb, kc)
-                    Hr2[kj, ka] += einsum('abcd,jcd->jab', Wvvvv, r2[kj, kc])
+                    if not df_ladder:
+                        kc = kconserv[ka, kd, kb]
+                        Wvvvv = imds.get_Wvvvv(ka, kb, kc)
+                        Hr2[kj, ka] += einsum('abcd,jcd->jab', Wvvvv, r2[kj, kc])
                     kl = kconserv[kd, kb, kj]
                     Hr2[kj, ka] += 2. * einsum('lbdj,lad->jab', imds.Wovvo[kl, kb, kd], r2[kl, ka])
                     # imds.Wvovo[kb,kl,kd,kj] <= imds.Wovov[kl,kb,kj,kd].transpose(1,0,3,2)
@@ -536,6 +608,9 @@ def leaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
         Hr2[kl, kc] += np.einsum('a,alcd->lcd', r1, SWvovv)
 
     # 2p1h-2p1h block
+    df_ladder = _uses_df_ladder(imds)
+    if df_ladder:
+        _add_df_ladder(imds, kshift, r2, Hr2, eom.max_memory, left=True)
     for kl, kc in itertools.product(range(nkpts), repeat=2):
         kd = kconserv[kl, kc, kshift]
         Hr2[kl, kc] += lib.einsum('lad,ac->lcd', r2[kl, kc], imds.Lvv[kc])
@@ -551,9 +626,10 @@ def leaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
             Hr2[kl, kc] += -lib.einsum('lbjc,jbd->lcd', imds.Wovov[kl, kb, kj], r2[kj, kb])
             Hr2[kl, kc] += -lib.einsum('lbcj,jdb->lcd', imds.Wovvo[kl, kb, kc], r2[kj, kd])
 
-            ka = kconserv[kc, kb, kd]
-            Wvvvv = imds.get_Wvvvv(ka, kb, kc)
-            Hr2[kl, kc] += lib.einsum('lab,abcd->lcd', r2[kl, ka], Wvvvv)
+            if not df_ladder:
+                ka = kconserv[kc, kb, kd]
+                Wvvvv = imds.get_Wvvvv(ka, kb, kc)
+                Hr2[kl, kc] += lib.einsum('lab,abcd->lcd', r2[kl, ka], Wvvvv)
 
     tmp = np.zeros((nocc),dtype=t1.dtype)
     for ki, kc in itertools.product(range(nkpts), repeat=2):
@@ -590,6 +666,7 @@ def eaccsd_diag(eom, kshift, imds=None, diag=None):
                 Hr2[kj, ka] += fvv[ka].diagonal()[None, :, None]
                 Hr2[kj, ka] += fvv[kb].diagonal()
     else:
+        df_ladder = _uses_df_ladder(imds)
         for kj in range(nkpts):
             for ka in range(nkpts):
                 kb = kconserv[kshift, ka, kj]
@@ -597,8 +674,11 @@ def eaccsd_diag(eom, kshift, imds=None, diag=None):
                 Hr2[kj, ka] += imds.Lvv[ka].diagonal()[None, :, None]
                 Hr2[kj, ka] += imds.Lvv[kb].diagonal()
 
-                Wvvvv = imds.get_Wvvvv(ka, kb, ka)
-                Hr2[kj, ka] += np.einsum('abab->ab', Wvvvv)
+                if df_ladder:
+                    Hr2[kj, ka] += _df_ladder_diag(imds, ka, kb)
+                else:
+                    Wvvvv = imds.get_Wvvvv(ka, kb, ka)
+                    Hr2[kj, ka] += np.einsum('abab->ab', Wvvvv)
 
                 Hr2[kj, ka] -= np.einsum('jbjb->jb', imds.Wovov[kj, kb, kj])[:, None, :]
                 Wovvo = np.einsum('jbbj->jb', imds.Wovvo[kj, kb, kb])

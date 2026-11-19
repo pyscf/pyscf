@@ -363,6 +363,27 @@ def Wvvvv(t1, t2, eris, kconserv, out=None):
                 Wabcd[ka,kb,kc] = get_Wvvvv(t1, t2, eris, kconserv, ka, kb, kc)
     return Wabcd
 
+def _dressed_Lvv(t1, Lpv):
+    nocc = t1.shape[0]
+    dressed = t1.T @ Lpv[:, :nocc]
+    return np.subtract(Lpv[:, nocc:], dressed, out=dressed)
+
+def _dressed_Lvv_diag(t1, Lpv):
+    nocc = t1.shape[0]
+    return (Lpv[:, nocc:].diagonal(axis1=1, axis2=2) -
+            einsum('Lka,ka->La', Lpv[:, :nocc], t1))
+
+def _contract_Wvvvo_df(t1, t2, eris, kconserv, ka, kb, kc, kd):
+    Lac = _dressed_Lvv(t1[ka], eris.Lpv[ka, kc])
+    Lbd = _dressed_Lvv(t1[kb], eris.Lpv[kb, kd])
+    Lbj = einsum('Lbd,jd->Lbj', Lbd, t1[kd])
+    vvvo = einsum('Lac,Lbj->abcj', Lac, Lbj) / len(t1)
+    for kk in range(len(t1)):
+        kl = kconserv[kc, kk, kd]
+        klcj = einsum('klcd,jd->klcj', eris.oovv[kk, kl, kc], t1[kd])
+        vvvo += einsum('klab,klcj->abcj', t2[kk, kl, ka], klcj)
+    return vvvo
+
 def get_Wvvvv(t1, t2, eris, kconserv, ka, kb, kc):
     kd = kconserv[ka, kc, kb]
     nkpts, nocc, nvir = t1.shape
@@ -441,12 +462,16 @@ def Wvvvo(t1, t2, eris, kconserv, _Wvvvv=None, out=None, *, Fov=None, shared_out
             for kb in range(nkpts):
                 for kc in range(nkpts):
                     kj = kconserv[ka,kc,kb]
-                    if _Wvvvv is None:
-                        Wvvvv = get_Wvvvv(t1, t2, eris, kconserv, ka, kb, kc)
+                    if _Wvvvv is None and getattr(eris, 'Lpv', None) is not None:
+                        contribution = _contract_Wvvvo_df(t1, t2, eris, kconserv,
+                                                          ka, kb, kc, kj)
                     else:
-                        Wvvvv = _Wvvvv[ka, kb, kc]
-                    Wabcj[ka,kb,kc] = (Wabcj[ka,kb,kc] +
-                                       einsum('abcd,jd->abcj', Wvvvv, t1[kj]))
+                        if _Wvvvv is None:
+                            Wvvvv = get_Wvvvv(t1, t2, eris, kconserv, ka, kb, kc)
+                        else:
+                            Wvvvv = _Wvvvv[ka, kb, kc]
+                        contribution = einsum('abcd,jd->abcj', Wvvvv, t1[kj])
+                    Wabcj[ka, kb, kc] = Wabcj[ka, kb, kc] + contribution
     return Wabcj
 
 def Wovoo(t1, t2, eris, kconserv, out=None):
