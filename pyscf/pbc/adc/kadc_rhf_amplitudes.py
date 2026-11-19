@@ -221,16 +221,17 @@ def compute_amplitudes(myadc, eris):
                             del eris_ovvv
                             a += k
                     else:
-                        eris_ovvv = eris.ovvv
-                        t1_2[ki] += 1.5 * lib.einsum('kdac,ikcd->ia',
-                                                     eris_ovvv[kk, kd, ka], t2_1[ki, kk, kc], optimize=True)
-                        t1_2[ki] -= 0.5 * lib.einsum('kdac,kicd->ia',
-                                                     eris_ovvv[kk, kd, ka], t2_1[kk, ki, kc], optimize=True)
-                        t1_2[ki] -= 0.5 * lib.einsum('kcad,ikcd->ia',
-                                                     eris_ovvv[kk, kc, ka], t2_1[ki, kk, kc], optimize=True)
-                        t1_2[ki] += 0.5 * lib.einsum('kcad,kicd->ia',
-                                                     eris_ovvv[kk, kc, ka], t2_1[kk, ki, kc], optimize=True)
-                        del eris_ovvv
+                        t2_ik = t2_1[ki, kk, kc]
+                        t2_ki = t2_1[kk, ki, kc]
+                        eris_ovvv = eris.ovvv[kk, kd, ka]
+                        t1_2[ki] += 1.5 * lib.einsum('kdac,ikcd->ia', eris_ovvv, t2_ik)
+                        t1_2[ki] -= 0.5 * lib.einsum('kdac,kicd->ia', eris_ovvv, t2_ki)
+                        if kc != kd:
+                            del eris_ovvv
+                            eris_ovvv = eris.ovvv[kk, kc, ka]
+                        t1_2[ki] -= 0.5 * lib.einsum('kcad,ikcd->ia', eris_ovvv, t2_ik)
+                        t1_2[ki] += 0.5 * lib.einsum('kcad,kicd->ia', eris_ovvv, t2_ki)
+                        del eris_ovvv, t2_ik, t2_ki
 
                 kl = k_index
                 kc = kconserv[kk, ki, kl]
