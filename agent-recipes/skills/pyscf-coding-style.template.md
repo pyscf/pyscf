@@ -100,3 +100,14 @@ and validation proportional to the change; apply the guidance below where releva
 - Prefer concrete explanations over abstract or formal language.
 - Explain why code works a certain way, not what is already obvious.
 - Document non-obvious assumptions, numerical conventions, and edge cases.
+
+## Commit messages
+
+- Write an imperative title describing the concrete fix or behavior, not the
+  implementation technique.
+- Use a short body explaining what was wrong and how the change corrects it.
+  Include technical details only when they establish the mechanism or scope.
+- Avoid work logs, file inventories, generic claims, and unsupported claims about
+  concurrency, performance, or validation.
+- Mention tests or limitations only when they materially help explain the change
+  or repository instructions require them.
