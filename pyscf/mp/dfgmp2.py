@@ -175,7 +175,8 @@ class DFGMP2(gmp2.GMP2):
         return make_rdm2(self, t2, ao_repr=ao_repr)
 
     def nuc_grad_method(self):
-        raise NotImplementedError
+        raise NotImplementedError(
+            'Analytic nuclear gradients for DF-GMP2 are not available.')
 
     # For non-canonical MP2
     def update_amps(self, t2, eris):

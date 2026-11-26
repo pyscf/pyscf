@@ -260,7 +260,8 @@ class DFRMP2(mp2.RMP2):
         return make_rdm2(self, t2, ao_repr=ao_repr)
 
     def nuc_grad_method(self):
-        raise NotImplementedError
+        from pyscf.df.grad import mp2 as dfmp2_grad
+        return dfmp2_grad.Gradients(self)
 
     # For non-canonical MP2
     energy = energy

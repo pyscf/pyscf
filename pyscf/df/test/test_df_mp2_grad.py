@@ -1,0 +1,168 @@
+#!/usr/bin/env python
+# Copyright 2014-2025 The PySCF Developers. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import unittest
+import numpy
+from pyscf import gto
+from pyscf import scf
+from pyscf import mp
+from pyscf import df
+from pyscf.df.grad import mp2 as dfmp2_grad
+
+AUXBASIS = 'ccpvdz-jkfit'
+RIBASIS = 'ccpvdz-ri'
+
+
+def make_mol(coords=None):
+    # A water molecule without symmetry, so that all components of the
+    # gradients are tested.
+    if coords is None:
+        atom = 'O 0 0 0; H 0.1 -0.8 0.55; H 0 0.7 0.6'
+        unit = 'Angstrom'
+    else:
+        atom = [('O', coords[0]), ('H', coords[1]), ('H', coords[2])]
+        unit = 'Bohr'
+    return gto.M(atom=atom, basis='6-31g', unit=unit, verbose=0)
+
+def make_mp(mol, frozen=None, ribasis=None, df_scf=True, only_dfj=False):
+    mf = scf.RHF(mol)
+    if df_scf:
+        mf = mf.density_fit(auxbasis=AUXBASIS, only_dfj=only_dfj)
+    mf.conv_tol = 1e-13
+    mf.kernel()
+    pt = mp.dfmp2.DFMP2(mf, frozen=frozen)
+    if ribasis is not None:
+        # A fitting basis for the correlation energy only.
+        pt.with_df = df.DF(mol, auxbasis=ribasis)
+    return pt
+
+def numeric_grad(efunc, mol, step=1e-3):
+    coords = mol.atom_coords()
+    de = numpy.zeros_like(coords)
+    for i in range(mol.natm):
+        for x in range(3):
+            cp = coords.copy()
+            cp[i,x] += step
+            cm = coords.copy()
+            cm[i,x] -= step
+            de[i,x] = (efunc(cp) - efunc(cm)) / (2 * step)
+    return de
+
+
+class KnownValues(unittest.TestCase):
+    def test_nuc_grad_method_is_df_aware(self):
+        mol = make_mol()
+        pt = mp.MP2(scf.RHF(mol).density_fit(auxbasis=AUXBASIS).run())
+        self.assertTrue(isinstance(pt.nuc_grad_method(), dfmp2_grad.Gradients))
+
+    def test_df_mp2_grad(self):
+        mol = make_mol()
+        pt = make_mp(mol).run()
+        g1 = pt.nuc_grad_method().kernel()
+        ref = numeric_grad(lambda c: make_mp(make_mol(c)).run().e_tot, mol)
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
+
+    def test_df_mp2_grad_frozen(self):
+        # The core orbital and the highest virtual orbital are frozen.
+        mol = make_mol()
+        frozen = [0, mol.nao-1]
+        pt = make_mp(mol, frozen=frozen).run()
+        g1 = pt.nuc_grad_method().kernel()
+        ref = numeric_grad(lambda c: make_mp(make_mol(c), frozen=frozen).run().e_tot, mol)
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
+
+    def test_df_mp2_grad_ri_basis(self):
+        # The SCF reference and the correlation energy are fitted in two
+        # different auxiliary basis sets.  Both respond to the nuclei.
+        mol = make_mol()
+        pt = make_mp(mol, ribasis=RIBASIS).run()
+        g1 = pt.nuc_grad_method().kernel()
+        ref = numeric_grad(lambda c: make_mp(make_mol(c), ribasis=RIBASIS).run().e_tot, mol)
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
+
+    def test_df_mp2_grad_conventional_scf(self):
+        # Exact ERIs in the SCF reference, fitted ERIs in the correlation energy
+        mol = make_mol()
+        pt = make_mp(mol, df_scf=False).run()
+        g1 = pt.nuc_grad_method().kernel()
+        ref = numeric_grad(lambda c: make_mp(make_mol(c), df_scf=False).run().e_tot, mol)
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
+
+    def test_df_mp2_grad_only_dfj(self):
+        # Fitted Coulomb and exact exchange integrals in the SCF reference
+        mol = make_mol()
+        pt = make_mp(mol, only_dfj=True).run()
+        g1 = pt.nuc_grad_method().kernel()
+        ref = numeric_grad(lambda c: make_mp(make_mol(c), only_dfj=True).run().e_tot, mol)
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
+
+    def test_dfvhf1_agrees_with_get_jk(self):
+        # The block-wise contraction of the vhf1 term against the same term
+        # from the get_jk function of the DF-SCF gradients
+        mol = make_mol()
+        pt = make_mp(mol).run()
+        mp_grad = pt.nuc_grad_method()
+        mf_grad = pt._scf.nuc_grad_method()
+        hf_dm1 = pt._scf.make_rdm1()
+        dm1p = hf_dm1 + pt.make_rdm1(ao_repr=True)
+        atmlst = [2, 0]
+        de = dfmp2_grad._contract_dfvhf1(mp_grad, hf_dm1, dm1p, atmlst)
+        ref = dfmp2_grad._contract_vhf1(mp_grad, mf_grad, hf_dm1, dm1p, atmlst)
+        self.assertAlmostEqual(abs(de - ref).max(), 0, 9)
+
+    def test_df_mp2_grad_small_blocks(self):
+        # max_memory = 0 forces the smallest blocks
+        mol = make_mol()
+        pt = make_mp(mol, ribasis=RIBASIS).run()
+        ref = numeric_grad(lambda c: make_mp(make_mol(c), ribasis=RIBASIS).run().e_tot, mol)
+        pt.max_memory = 0
+        g1 = pt.nuc_grad_method().kernel()
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
+
+    def test_df_mp2_grad_without_auxbasis_response(self):
+        mol = make_mol()
+        pt = make_mp(mol).run()
+        ref = pt.nuc_grad_method().kernel()
+        mp_grad = pt.nuc_grad_method()
+        mp_grad.auxbasis_response = False
+        g1 = mp_grad.kernel()
+        self.assertTrue(abs(g1 - ref).max() > 1e-5)
+
+    def test_df_mp2_grad_scanner(self):
+        mol = make_mol()
+        mol1 = make_mol(mol.atom_coords() + numpy.array([[0, 0, 0], [0, .1, -.1], [.1, 0, .1]]))
+        ref = make_mp(mol1, ribasis=RIBASIS).run().nuc_grad_method().kernel()
+        mp_scanner = make_mp(mol, ribasis=RIBASIS).nuc_grad_method().as_scanner()
+        mp_scanner(mol)
+        g1 = mp_scanner(mol1)[1]
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
+
+    def test_requires_canonical_scf_reference(self):
+        mol = make_mol()
+        mf = scf.RHF(mol).density_fit(auxbasis=AUXBASIS)
+        mf.max_cycle = 1
+        mf.kernel()
+        pt = mp.dfmp2.DFMP2(mf).run()
+        self.assertRaises(RuntimeError, pt.nuc_grad_method().kernel)
+
+    def test_df_ump2_grad_not_implemented(self):
+        mol = gto.M(atom='H 0 0 0; F 0 0 1.1', basis='sto-3g', verbose=0)
+        mf = scf.UHF(mol).density_fit(auxbasis=AUXBASIS).run()
+        self.assertRaises(NotImplementedError, mp.MP2(mf).nuc_grad_method)
+
+
+if __name__ == '__main__':
+    print('Full Tests for DF-MP2 gradients')
+    unittest.main()

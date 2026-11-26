@@ -14,6 +14,7 @@ Other differences include:
 
 Relevant examples:
 10-dfmp2.py 10-dfump2.py 10-dfgmp2.py 11-dfmp2-density.py 12-dfump2-natorbs.py
+14-dfmp2-grad.py
 '''
 
 import pyscf

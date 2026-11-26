@@ -332,7 +332,10 @@ class DFUMP2(ump2.UMP2):
         return _make_df_eris(self, mo_coeff, ovL, ovL_to_save)
 
     def nuc_grad_method(self):
-        raise NotImplementedError
+        raise NotImplementedError(
+            'Analytic nuclear gradients for DF-UMP2 are not available. '
+            'pyscf.grad.ump2 differentiates the exact four-index ERIs and '
+            'would not be consistent with the density-fitted energy.')
 
     # For non-canonical MP2
     energy = energy

@@ -37,6 +37,13 @@ def grad_elec(mp_grad, t2, atmlst=None, verbose=logger.INFO):
     log = logger.new_logger(mp, verbose)
     time0 = logger.process_clock(), logger.perf_counter()
 
+    if getattr(mp._scf, 'with_df', None) is not None:
+        log.warn('The reference of %s is density fitted, but this function '
+                 'contracts the 2-particle density matrix with the exact '
+                 'four-index ERI derivatives. The result is not a derivative '
+                 'of the density-fitted energy. Use '
+                 'pyscf.df.grad.mp2.Gradients instead.', mp)
+
     log.debug('Build mp2 rdm1 intermediates')
     d1 = mp2._gamma1_intermediates(mp, t2)
     doo, dvv = d1
