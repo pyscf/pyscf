@@ -246,6 +246,24 @@ class KnownValues(unittest.TestCase):
         residual = abs(aop(c) + c - b).max()
         self.assertLess(residual, 10 * tol)
 
+    def test_per_rhs_refine_repeated_trial_vector(self):
+        # The shared subspace holds e1 twice, as a stalled root can repeat a
+        # direction, so the projected matrix has two equal rows.  (1 + a) keeps
+        # span(e1, e2, e3) invariant and b lies in it, so the exact solution is
+        # (-0.2, 0.4, 0.5, 0).
+        a = numpy.array([[1., 1, 0, 0], [1, 2, 0, 0], [0, 0, 3, 0], [0, 0, 0, 1]])
+        b = numpy.array([[0., 1, 2, 0]])
+        e1, e2 = numpy.eye(4)[:2]
+        xs = [e1, e1.copy(), e2]
+        ax = [a.dot(v) for v in xs]
+        g = numpy.array(xs).dot(b[0])[:,None]
+        aop = lambda x: numpy.atleast_2d(x).dot(a.T)
+        x = linalg_helper._per_rhs_refine(
+            aop, b, xs, ax, [1., 1, 1], numpy.zeros((3, 1)), g, tol=1e-10,
+            lindep=1e-14, max_cycle=30, dot=numpy.dot, hermi=False,
+            max_memory=4000, verbose=0, restart=1)
+        self.assertAlmostEqual(abs(x[0] - [-.2, .4, .5, 0]).max(), 0, 12)
+
     def test_dgeev(self):
         numpy.random.seed(12)
         n = 100

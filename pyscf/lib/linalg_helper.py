@@ -1488,6 +1488,7 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
     AXs = numpy.array(ax, dtype=dtype)       # (nd, ndim)
     ip = numpy.asarray(innerprod)
     hs = Xs.conj() @ (Xs + AXs).T            # shared [:nd,:nd] block of h_k
+    ss = Xs.conj() @ Xs.T                    # shared [:nd,:nd] block of s_k
 
     # Shared-subspace Galerkin solution per RHS and its cheap true residual
     x_accum[:] = c.T @ Xs
@@ -1567,7 +1568,18 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
             g_k = numpy.empty(nd_k, dtype=dtype)
             g_k[:nd] = g[:,k]
             g_k[nd:] = Xe.conj() @ _b[k]
-            ck = numpy.linalg.solve(h_k, g_k)
+            # A root that stalls can add a direction that repeats one already
+            # in [Xs; Xe], and h_k is then singular.  Solve in the eigenvectors
+            # of the overlap of [Xs; Xe] above lindep, as the main solve does.
+            s_k = numpy.empty((nd_k, nd_k), dtype=dtype)
+            s_k[:nd,:nd] = ss
+            s_k[:nd,nd:] = Xs.conj() @ Xe.T
+            s_k[nd:,:nd] = s_k[:nd,nd:].conj().T
+            s_k[nd:,nd:] = Xe.conj() @ Xe.T
+            e_k, u_k = numpy.linalg.eigh(s_k)
+            t_k = u_k[:,e_k > lindep] / numpy.sqrt(e_k[e_k > lindep])
+            ck = t_k @ numpy.linalg.solve(t_k.conj().T @ h_k @ t_k,
+                                          t_k.conj().T @ g_k)
             xk = ck[:nd] @ Xs + ck[nd:] @ Xe
             rk = _b[k] - xk - (ck[:nd] @ AXs + ck[nd:] @ AXe)
             rnorm = abs(dot(rk.conj(), rk).real) ** .5
