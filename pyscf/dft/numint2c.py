@@ -315,7 +315,7 @@ def mcfun_eval_xc_adapter(ni, xc_code, max_memory=2000):
             nvar = 5 # meta-GGA
             bytes_per_grid = 3 * 8 * (2*nvar)**(deriv+1) * ni.spin_samples
             block_size = int(max_memory*1e5 / (nproc*bytes_per_grid)) * 8
-            assert block_size > 0
+            assert block_size > 0, 'Insufficient memory for mcfun. Increase max_memory.'
             return mcfun.eval_xc_eff(
                 fn_eval_xc, rho, deriv, spin_samples=ni.spin_samples,
                 workers=nproc, block_size=block_size)
