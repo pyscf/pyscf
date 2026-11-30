@@ -1397,10 +1397,8 @@ def krylov(aop, b, x0=None, tol=1e-10, max_cycle=30, dot=numpy.dot,
         g[i] = dot(b, numpy.asarray(xs[i]).conj())
 
     # The trial vectors can be linearly dependent to working precision, which makes h
-    # singular. Solve in the eigenvectors of the overlap above lindep.
-    e, u = numpy.linalg.eigh(s)
-    t = u[:,e > lindep] / numpy.sqrt(e[e > lindep])
-    c = t.dot(numpy.linalg.solve(t.conj().T.dot(h).dot(t), t.conj().T.dot(g)))
+    # singular.
+    c = _solve_lindep(h, s, g, lindep)
     x = _gen_x0(c, xs)
 
     # Verify the true residual (1+a)x - b without an extra matvec call.
@@ -1453,6 +1451,14 @@ def krylov(aop, b, x0=None, tol=1e-10, max_cycle=30, dot=numpy.dot,
         x += x0
     return x
 
+
+def _solve_lindep(h, s, g, lindep):
+    '''Solve h c = g for trial vectors whose overlap is s.  The solve runs in
+    the eigenvectors of s above lindep, so linearly dependent trial vectors do
+    not make h singular.'''
+    e, u = numpy.linalg.eigh(s)
+    t = u[:,e > lindep] / numpy.sqrt(e[e > lindep])
+    return t.dot(numpy.linalg.solve(t.conj().T.dot(h).dot(t), t.conj().T.dot(g)))
 
 def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
                     max_cycle, dot, hermi, max_memory, verbose, restart):
@@ -1568,18 +1574,14 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
             g_k = numpy.empty(nd_k, dtype=dtype)
             g_k[:nd] = g[:,k]
             g_k[nd:] = Xe.conj() @ _b[k]
-            # A root that stalls can add a direction that repeats one already
-            # in [Xs; Xe], and h_k is then singular.  Solve in the eigenvectors
-            # of the overlap of [Xs; Xe] above lindep, as the main solve does.
+            # An extension vector of a stalled root can repeat a direction
+            # already in [Xs; Xe], and h_k is then singular.
             s_k = numpy.empty((nd_k, nd_k), dtype=dtype)
             s_k[:nd,:nd] = ss
             s_k[:nd,nd:] = Xs.conj() @ Xe.T
             s_k[nd:,:nd] = s_k[:nd,nd:].conj().T
             s_k[nd:,nd:] = Xe.conj() @ Xe.T
-            e_k, u_k = numpy.linalg.eigh(s_k)
-            t_k = u_k[:,e_k > lindep] / numpy.sqrt(e_k[e_k > lindep])
-            ck = t_k @ numpy.linalg.solve(t_k.conj().T @ h_k @ t_k,
-                                          t_k.conj().T @ g_k)
+            ck = _solve_lindep(h_k, s_k, g_k, lindep)
             xk = ck[:nd] @ Xs + ck[nd:] @ Xe
             rk = _b[k] - xk - (ck[:nd] @ AXs + ck[nd:] @ AXe)
             rnorm = abs(dot(rk.conj(), rk).real) ** .5

@@ -247,10 +247,11 @@ class KnownValues(unittest.TestCase):
         self.assertLess(residual, 10 * tol)
 
     def test_per_rhs_refine_repeated_trial_vector(self):
-        # The shared subspace holds e1 twice, as a stalled root can repeat a
-        # direction, so the projected matrix has two equal rows.  (1 + a) keeps
-        # span(e1, e2, e3) invariant and b lies in it, so the exact solution is
-        # (-0.2, 0.4, 0.5, 0).
+        # In krylov the shared subspace is QR-orthogonalized, and the repeated
+        # direction comes from a stalled root's extension vectors.  Passing e1
+        # twice in xs gives the same singular projected matrix directly.
+        # (1 + a) keeps span(e1, e2, e3) invariant and b lies in it, so the
+        # exact solution is (-0.2, 0.4, 0.5, 0).
         a = numpy.array([[1., 1, 0, 0], [1, 2, 0, 0], [0, 0, 3, 0], [0, 0, 0, 1]])
         b = numpy.array([[0., 1, 2, 0]])
         e1, e2 = numpy.eye(4)[:2]
