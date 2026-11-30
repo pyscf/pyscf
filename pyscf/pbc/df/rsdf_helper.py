@@ -651,7 +651,7 @@ def _get_3c2e_Rcuts_for_d(mol, auxmol, ish, jsh, dij, omega, precision,
         c3 = cks[ksh]
         feval = init_feval(e1,e2,e3,l1,l2,l3,c1,c2,c3, dij, Qij, ESTIMATOR)
 
-        eta2 = 1/(1/(e1+e2)+1/e2+1/omega**2.)
+        eta2 = 1/(1/(e1+e2)+1/e3+1/omega**2.)
         prec0 = precision * (min(eta2,1.) if eta_correct else 1.)
         def fcheck(R):
             prec = prec0 * (min(1./R,1.) if R_correct else 1.)
