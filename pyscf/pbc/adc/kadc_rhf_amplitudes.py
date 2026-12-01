@@ -420,10 +420,9 @@ def _build_t2_ladder(myadc, t2_1, eris, out, kconserv):
                 if vvvv is None:
                     tile = dfadc.get_vvvv_df(myadc, eris.Lvv[kc, ka], eris.Lvv[kd, kb],
                                             p0, chunk_size) / nkpts
-                elif incore:
-                    tile = vvvv[kc, kd, ka]
                 else:
-                    tile = vvvv[ka, kb, kc, p0:p1]
+                    # Explicit ERIs store the input virtual pair first.
+                    tile = vvvv[kc, kd, ka, p0:p1]
                 tile = tile.reshape(-1, nvir**2).conj()
                 for i0, i1 in lib.prange(0, len(pairs), batch_size):
                     batch = pairs[i0:i1]
