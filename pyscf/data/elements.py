@@ -132,7 +132,7 @@ ISOTOPE_MAIN = [
     158,   # Gd
     159,   # Tb
     162,   # Dy
-    162,   # Ho
+    165,   # Ho
     168,   # Er
     169,   # Tm
     174,   # Yb
