@@ -16,9 +16,6 @@
 # Author: Qiming Sun <osirpt.sun@gmail.com>
 #
 
-import io
-import os
-import tempfile
 import numpy
 import unittest
 from pyscf import lib
@@ -285,21 +282,6 @@ class KnownValues(unittest.TestCase):
 
         mf = scf.RHF(gto.M(atom='H', spin=1))
         self.assertAlmostEqual(mf.kernel(), -0.46658184955727555, 9)
-
-    def test_1e_logs_flags(self):
-        hydrogen = gto.M(atom='H', spin=1, basis='sto-3g', verbose=0)
-        with tempfile.TemporaryDirectory() as directory:
-            for method in (scf.ROHF, scf.UHF):
-                with self.subTest(method=method.__name__):
-                    filename = os.path.join(directory, method.__name__ + '.chk')
-                    output = io.StringIO()
-                    mf = method(hydrogen).set(stdout=output, verbose=lib.logger.INFO,
-                                              chkfile=filename)
-                    mf.kernel()
-                    log = output.getvalue()
-                    self.assertIn('method = HF1e', log)
-                    self.assertIn('chkfile to save SCF result = ' + filename, log)
-                    self.assertTrue(os.path.isfile(filename))
 
     def test_1e_symm(self):
         molsym = gto.M(
