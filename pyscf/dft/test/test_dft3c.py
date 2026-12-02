@@ -62,24 +62,75 @@ class TestDFT3C(unittest.TestCase):
     @skip_gcp
     def test_r2scan_3c_d4_custom_charge_model(self):
         # The D4 correction of r2SCAN-3c uses a custom EEQ charge model
-        # (ga=2.0, gc=1.0).  This is a special case of the dftd4 program
-        # (app/driver.f90) that is not encoded in the damping parameter
-        # table.
+        # (ga=2.0, gc=1.0) and s9=2.0.  This is a special case of the dftd4
+        # program (app/driver.f90) that is not encoded in the damping
+        # parameter table.  The reference is test_r2scan3c of dftd4
+        # (python/dftd4/test_interface.py).
         from pyscf.dispersion import dftd4
 
         from pyscf.scf import dispersion as disp_mod
-        mol = gto.M(atom='O 0 0 0; H 0 -0.757 0.587; H 0 0.757 0.587',
-                    basis='def2mtzvpp', verbose=0)
-        ref_model = dftd4.DFTD4Dispersion(mol, xc='r2scan-3c', atm=True,
-                                          ga=2.0, gc=1.0)
-        e_ref = ref_model.get_dispersion()['energy']
+        mol = gto.M(atom='''
+            H  -2.14132037405479 -1.34402701877044 -2.32492500904728
+            F   4.46671289205392 -2.04800110524830  0.44422406067087
+            P  -4.92212517643478 -1.73734240529793  0.96890323821450
+            Al -1.30966093045696 -0.52977363497805  3.44453452239668
+            H  -4.34208759006189 -4.30470270977329  0.39887431726215
+            H   0.61788392767516  2.62484136683297 -3.28228926932647
+            Al  4.23562873444840 -1.68839322682951 -3.53824299552792
+            B   2.23130060612446  1.93579813100155 -1.80384647554323
+            Li -2.32285463652832  2.90603947535842 -1.39684847191937
+            P   2.34557941578250  2.86074312333371  1.82827238641666
+            O  -3.66431367659153 -0.42910188232667 -1.81957402856634
+            H  -0.34927881505446 -1.75988134003940  5.98017466326572
+            H   0.29500802281217 -2.00226104143537  0.53023447931897
+            B   2.10449364205058 -0.56741404446633  0.30975625014335
+            S  -1.59355304432499  3.69176153150419  2.87878226787916
+            H   4.34858700256050  2.39171478113440 -2.61802993563738''',
+                    unit='Bohr', verbose=0)
         model = disp_mod._make_d4_model(mol, 'r2scan-3c', True)
         e = model.get_dispersion()['energy']
-        self.assertAlmostEqual(e, e_ref, 12)
-        # the default charge model gives a different (incorrect) value
+        self.assertAlmostEqual(e, -0.008016697276824889, 8)
+        # the default charge model and s9=1 give a different (incorrect) value
         default_model = dftd4.DFTD4Dispersion(mol, xc='r2scan-3c', atm=True)
-        self.assertNotAlmostEqual(default_model.get_dispersion()['energy'],
-                                  e_ref, 6)
+        self.assertNotAlmostEqual(default_model.get_dispersion()['energy'], e, 6)
+
+    @skip_gcp
+    @skip_bse
+    def test_dft3c_r2scan_3c_iodine(self):
+        # def2-mTZVPP is valence-only for I and uses the def2 ECP.
+        # def2-mTZVPP-RIJ does not cover I; def2-universal-jfit is used.
+        # The reference energy is from an independent assembly of
+        # r2SCAN-3c on PySCF (r2SCAN/def2-mTZVPP from BSE, def2 ECP,
+        # the same auxiliary basis, D4 with s9=2.0, ga=2.0, gc=1.0, gCP).
+        mol = gto.M(atom='''
+            C  0.     0.     0.
+            I  0.     0.     2.14
+            H  1.027  0.    -0.363
+            H -0.513  0.889 -0.363
+            H -0.513 -0.889 -0.363''', basis='def2mtzvpp', verbose=0)
+        mf = dft.RKS(mol).dft3c('r2scan-3c').density_fit()
+        self.assertEqual(sorted(mf.mol.ecp), ['I'])
+        self.assertEqual(mf.mol.nelectron, 34)
+        self.assertEqual(mf.with_df.auxbasis['I'], 'def2-universal-jfit')
+        self.assertEqual(mf.with_df.auxbasis['C'], 'def2-mTZVPP-RIJ')
+        mf.conv_tol = 1e-10
+        e = mf.kernel()
+        self.assertAlmostEqual(e, -337.629680155128, 8)
+
+        mf2 = dft.RKS(mol.copy()).density_fit().dft3c('r2scan-3c')
+        self.assertEqual(mf2.with_df.auxbasis, mf.with_df.auxbasis)
+
+        mf3 = dft.RKS(mol.copy()).dft3c('b97-3c')
+        self.assertEqual(sorted(mf3.mol.ecp), ['I'])
+        self.assertEqual(mf3.mol.nelectron, 34)
+
+    @skip_bse
+    def test_dft3c_lanthanide_ecp(self):
+        # The bundled def2 ECP file has no ECPs for Ce-Lu
+        mol = gto.M(atom='Ce 0 0 0; O 0 0 1.8', basis='def2mtzvpp', verbose=0)
+        mf = dft.RKS(mol).dft3c('r2scan-3c')
+        self.assertEqual(sorted(mf.mol.ecp), ['Ce'])
+        self.assertEqual(mf.mol.nelectron, 66 - 28)
 
     @skip_bse
     def test_dft3c_basis(self):
@@ -220,6 +271,11 @@ class TestDFT3C(unittest.TestCase):
         mol = gto.M(atom='H 0 0 0; H 0 0 1', basis='def2mtzvpp', verbose=0)
         self.assertEqual(dft.RKS(mol).dft3c('r2scan-3c').density_fit().auxbasis,
                          'def2-mTZVPP-RIJ')
+
+        # elements outside def2-mTZVPP-RIJ fall back to def2-universal-jfit
+        mol = gto.M(atom='H 0 0 0; Br 0 0 1.4', basis='def2mtzvpp', verbose=0)
+        self.assertEqual(dft.RKS(mol).dft3c('r2scan-3c').density_fit().auxbasis,
+                         {'H': 'def2-mTZVPP-RIJ', 'Br': 'def2-universal-jfit'})
 
     def test_dft3c_no_bse_fallback(self):
         # Without basis_set_exchange, the RI-J auxiliary basis falls back

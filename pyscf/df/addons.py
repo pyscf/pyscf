@@ -75,10 +75,11 @@ DEFAULT_AUXBASIS = {
 }
 
 # J-fit auxiliary basis sets that are only available through the
-# basis_set_exchange package (not bundled with PySCF).
+# basis_set_exchange package (not bundled with PySCF), and the bundled basis
+# for the elements they do not cover. def2-mTZVPP-RIJ covers H-Ar and Fe only.
 DEFAULT_AUXBASIS_JFIT_BSE = {
-    'def2mtzvp'   : 'def2-mTZVPP-RIJ',
-    'def2mtzvpp'  : 'def2-mTZVPP-RIJ',
+    'def2mtzvp'   : ('def2-mTZVPP-RIJ', 'def2-universal-jfit'),
+    'def2mtzvpp'  : ('def2-mTZVPP-RIJ', 'def2-universal-jfit'),
 }
 
 class load(ao2mo.load):
@@ -189,7 +190,9 @@ def make_auxbasis(mol, *, xc='HF', mp2fit=False):
         if gto.basis._is_pople_basis(balias):
             balias = balias.split('g')[0] + 'g'
         default_auxbasis = predefined_auxbasis(mol, balias, xc, mp2fit)
-        if default_auxbasis:
+        if isinstance(default_auxbasis, dict):
+            auxbasis = dict(default_auxbasis)
+        elif default_auxbasis:
             auxbasis = {a: default_auxbasis for a in uniq_atoms}
             logger.debug(mol, 'Default auxbasis %s is applied universally', default_auxbasis)
     elif isinstance(mol.basis, dict):
@@ -218,6 +221,8 @@ def make_auxbasis(mol, *, xc='HF', mp2fit=False):
             if gto.basis._is_pople_basis(balias):
                 balias = balias.split('g')[0] + 'g'
             auxb = predefined_auxbasis(mol, balias, xc, mp2fit)
+            if isinstance(auxb, dict):
+                auxb = auxb.get(k)
             if auxb is not None:
                 try:
                     gto.basis.load(auxb, elements._std_symbol_without_ghost(k))
@@ -349,7 +354,8 @@ def predefined_auxbasis(mol, basis, xc='HF', mp2fit=False):
     '''Predefined auxiliary basis sets for the specified orbital basis set and
     XC functional. The searching starts from the Psi4 recommendation. If not
     found, the record in BSE database will be used. If no matching basis set is
-    found, the function returns None.
+    found, the function returns None. A dict of per-element basis sets is
+    returned when the predefined J-fit basis does not cover all elements.
     '''
     if not isinstance(basis, str):
         return None
@@ -371,9 +377,19 @@ def predefined_auxbasis(mol, basis, xc='HF', mp2fit=False):
     if pyscf_basis_alias in DEFAULT_AUXBASIS_JFIT_BSE:
         from pyscf.gto.basis import bse
         if bse.basis_set_exchange is not None and not is_hybrid_xc(xc):
-            auxbasis = DEFAULT_AUXBASIS_JFIT_BSE[pyscf_basis_alias]
+            auxbasis, fallback = DEFAULT_AUXBASIS_JFIT_BSE[pyscf_basis_alias]
             logger.debug(mol, f'predefined JFIT basis set {auxbasis} for {xc}')
-            return auxbasis
+            uniq_atoms = {a[0] for a in mol._atom}
+            missing = set()
+            for a in uniq_atoms:
+                try:
+                    gto.basis.load(auxbasis, elements._std_symbol_without_ghost(a))
+                except BasisNotFoundError:
+                    missing.add(a)
+            if not missing:
+                return auxbasis
+            logger.debug(mol, f'{fallback} is used for %s', ' '.join(missing))
+            return {a: fallback if a in missing else auxbasis for a in uniq_atoms}
     return bse_predefined_auxbasis(mol, basis, xc, mp2fit)
 
 del (DFBASIS, ETB_BETA, FIRST_ETB_ELEMENT)

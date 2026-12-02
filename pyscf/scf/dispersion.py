@@ -300,9 +300,12 @@ def _make_d4_model(mol, method, with_3body):
     if dftd4 is None:
         raise RuntimeError('dftd4 not available. Install it with `pip install pyscf-dispersion`')
     if method.lower() == 'r2scan-3c':
-        # r2SCAN-3c uses a custom EEQ charge model, which is not encoded
-        # in the D4 damping parameter table.
-        return dftd4.DFTD4Dispersion(mol, xc=method, atm=with_3body, ga=2.0, gc=1.0)
+        # r2SCAN-3c uses a custom EEQ charge model and s9=2.0, which are not
+        # encoded in the D4 damping parameter table.  The dftd4 program sets
+        # both for r2SCAN-3c (app/driver.f90, assets/parameters.toml).
+        model = dftd4.DFTD4Dispersion(mol, xc=method, atm=with_3body, ga=2.0, gc=1.0)
+        model.set_param(s8=0.0, a1=0.42, a2=5.65, s9=2.0 if with_3body else 0.0)
+        return model
     if method.lower() == 'coach':
         # D4_PARAMS in the COACH authors' reference implementation:
         # https://github.com/JiashuLiang/COACH/blob/main/FunctionalCOACH/coach_pyscf.py
