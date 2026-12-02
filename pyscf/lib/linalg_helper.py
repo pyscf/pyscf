@@ -1222,7 +1222,7 @@ def dgeev1(abop, x0, precond, type=1, tol=1e-12, max_cycle=50, max_space=12,
 def krylov(aop, b, x0=None, tol=1e-10, max_cycle=30, dot=numpy.dot,
            lindep=DSOLVE_LINDEP, callback=None, hermi=False,
            max_memory=MAX_MEMORY, verbose=logger.WARN,
-           restart=1):
+           restart=1, _scale=1.):
     r'''Krylov subspace method to solve  (1+a) x = b.  Ref:
     J. A. Pople et al, Int. J.  Quantum. Chem.  Symp. 13, 225 (1979).
 
@@ -1259,6 +1259,10 @@ def krylov(aop, b, x0=None, tol=1e-10, max_cycle=30, dot=numpy.dot,
             for single-root solves when the first subspace build fails to
             reach ``tol``, and inside the per-root fallback for stalled
             right-hand sides.
+        _scale : float
+            Internal. The norm of the residual that a restarted solve was
+            scaled by, so that its warnings report the residual and the
+            tolerance of the original problem.
 
     Returns:
         x : ndarray like b
@@ -1420,27 +1424,32 @@ def krylov(aop, b, x0=None, tol=1e-10, max_cycle=30, dot=numpy.dot,
         # a restarted shared subspace can close prematurely again).
         log.warn('Krylov solver reached subspace convergence but true residual '
                  '|aop(x)+x-b| = %.3e exceeds tolerance %.1e. '
-                 'Falling back to per-root solve.', r_norm, tol)
+                 'Falling back to per-root solve.', r_norm*_scale, tol*_scale)
         log.debug('unconverged RHS=%d', numpy.count_nonzero(rnorms > tol))
         log.debug('Starting krylov per-RHS fallback')
-        x = _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
+        # innerprod can hold the squared norms of trial vectors which were
+        # not added to xs when max_cycle was reached.
+        x = _per_rhs_refine(aop, _b, xs, ax, innerprod[:nd], c, g, tol, lindep,
                             max_cycle, dot, hermi, max_memory,
-                            verbose, restart)
+                            verbose, restart, _scale)
     elif r_norm > tol and restart > 0:
         # Restarted Krylov: solve (1+a) dx = r and accumulate.  The residual
         # lies in the slow eigenspace of (1+a); its Krylov subspace is
         # generally not A-invariant, so further progress is possible.
         log.debug('krylov restart, |r| = %g, remaining restart=%d', r_norm, restart)
-        dx = krylov(aop, r, x0=None, tol=tol, max_cycle=max_cycle, dot=dot,
-                    lindep=lindep, callback=callback, hermi=hermi,
+        # The residual is scaled to unit norm, so that lindep, an absolute
+        # threshold for the norms of the trial vectors, does not stop the
+        # restarted solver when the residual is small.
+        dx = krylov(aop, r/r_norm, x0=None, tol=tol/r_norm, max_cycle=max_cycle,
+                    dot=dot, lindep=lindep, callback=callback, hermi=hermi,
                     max_memory=max_memory, verbose=verbose,
-                    restart=restart-1)
-        x = x + dx
+                    restart=restart-1, _scale=_scale*r_norm)
+        x = x + dx * r_norm
         log.debug('krylov restart completed')
     elif r_norm > tol:
         log.warn('Krylov solver reached subspace convergence but true residual '
                  '|aop(x)+x-b| = %.3e exceeds requested tolerance %.1e. '
-                 'The solution may be inaccurate.', r_norm, tol)
+                 'The solution may be inaccurate.', r_norm*_scale, tol*_scale)
         if subspace_exhausted:
             raise RuntimeError("Krylov solver failed to converge.")
 
@@ -1455,7 +1464,8 @@ def krylov(aop, b, x0=None, tol=1e-10, max_cycle=30, dot=numpy.dot,
 
 
 def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
-                    max_cycle, dot, hermi, max_memory, verbose, restart):
+                    max_cycle, dot, hermi, max_memory, verbose, restart,
+                    scale=1.):
     '''Refine a failed multi-root Krylov solution by solving each RHS in its
     own Krylov subspace that reuses the shared subspace (warm start).  All
     active RHS share a single batched matvec per cycle, so the extra matvec
@@ -1506,10 +1516,11 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
             # this RHS is already solved within tol by the shared subspace
             active[k] = False
             continue
-        # initial trial direction: residual orthogonalized vs shared subspace
+        # initial trial direction: residual orthogonalized vs shared subspace.
+        # Its linear dependency is measured relative to the residual.
         x = rk - ((Xs.conj() @ rk) / ip) @ Xs
         nsq = abs(dot(x.conj(), x).real)
-        if nsq > lindep:
+        if nsq > lindep * rnorm**2:
             x /= nsq ** .5
             dir1[k].append(x)
 
@@ -1567,7 +1578,13 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
             g_k = numpy.empty(nd_k, dtype=dtype)
             g_k[:nd] = g[:,k]
             g_k[nd:] = Xe.conj() @ _b[k]
-            ck = numpy.linalg.solve(h_k, g_k)
+            try:
+                ck = numpy.linalg.solve(h_k, g_k)
+            except numpy.linalg.LinAlgError:
+                # Linearly dependent trial vectors in the shared subspace.
+                # Leave this RHS to the fresh single-RHS solve below.
+                new_dir1[k] = []
+                continue
             xk = ck[:nd] @ Xs + ck[nd:] @ Xe
             rk = _b[k] - xk - (ck[:nd] @ AXs + ck[nd:] @ AXe)
             rnorm = abs(dot(rk.conj(), rk).real) ** .5
@@ -1585,7 +1602,7 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
             x_single = krylov(aop, _b[k:k+1], x0=None, tol=tol,
                               max_cycle=max_cycle, dot=dot, lindep=lindep,
                               hermi=hermi, max_memory=max_memory,
-                              verbose=verbose, restart=restart)
+                              verbose=verbose, restart=restart, _scale=scale)
             x_accum[k] = x_single[0]
     return x_accum
 
