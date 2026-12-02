@@ -25,16 +25,16 @@ AUXBASIS = 'ccpvdz-jkfit'
 RIBASIS = 'ccpvdz-ri'
 
 
-def make_mol(coords=None):
-    # A water molecule without symmetry, so that all components of the
-    # gradients are tested.
+def make_mol(coords=None, basis='6-31g', **kwargs):
+    # By default a water molecule without symmetry, so that all components
+    # of the gradients are tested.
     if coords is None:
         atom = 'O 0 0 0; H 0.1 -0.8 0.55; H 0 0.7 0.6'
         unit = 'Angstrom'
     else:
         atom = [('O', coords[0]), ('H', coords[1]), ('H', coords[2])]
         unit = 'Bohr'
-    return gto.M(atom=atom, basis='6-31g', unit=unit, verbose=0)
+    return gto.M(atom=atom, basis=basis, unit=unit, verbose=0, **kwargs)
 
 def make_mp(mol, frozen=None, ribasis=None, df_scf=True, only_dfj=False):
     mf = scf.RHF(mol)
@@ -121,6 +121,50 @@ class KnownValues(unittest.TestCase):
         de = dfmp2_grad._contract_dfvhf1(mp_grad, hf_dm1, dm1p, atmlst)
         ref = dfmp2_grad._contract_vhf1(mp_grad, mf_grad, hf_dm1, dm1p, atmlst)
         self.assertAlmostEqual(abs(de - ref).max(), 0, 9)
+
+    def test_df_mp2_grad_symmetry(self):
+        # Symmetry-adapted orbitals give the gradient of the same molecule
+        # without symmetry
+        coords = numpy.array([[0, 0, .22], [0, 1.43, -.88], [0, -1.43, -.88]])
+        mol = make_mol(coords, symmetry=True)
+        g1 = make_mp(mol).run().nuc_grad_method().kernel()
+        ref = make_mp(make_mol(mol.atom_coords())).run().nuc_grad_method().kernel()
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 8)
+
+    def test_df_mp2_grad_cart_gto(self):
+        # Cartesian d functions in the orbital and in the auxiliary basis
+        mol = make_mol(basis='6-31g*', cart=True)
+        pt = make_mp(mol).run()
+        g1 = pt.nuc_grad_method().kernel()
+        ref = numeric_grad(lambda c: make_mp(make_mol(c, basis='6-31g*', cart=True)).run().e_tot, mol)
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
+
+    def test_df_mp2_grad_ecp(self):
+        # The derivatives of the ECP enter through hcore_generator
+        def make_hbr(coords):
+            return gto.M(atom=[('H', coords[0]), ('Br', coords[1])], basis='lanl2dz',
+                         ecp={'Br': 'lanl2dz'}, unit='Bohr', verbose=0)
+        mol = make_hbr([[0, 0, 0], [.05, .02, 2.7]])
+        pt = make_mp(mol).run()
+        g1 = pt.nuc_grad_method().kernel()
+        ref = numeric_grad(lambda c: make_mp(make_hbr(c)).run().e_tot, mol)
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
+
+    def test_df_mp2_grad_qmmm(self):
+        # Point charges in the Hamiltonian of the SCF reference, added to
+        # the density-fitted SCF object
+        from pyscf import qmmm
+        def make_qmmm_mp(mol):
+            mf = scf.RHF(mol).density_fit(auxbasis=AUXBASIS)
+            mf = qmmm.add_mm_charges(mf, [(0.5, 0.6, 0.1)], [-0.1], unit='Angstrom')
+            mf.conv_tol = 1e-13
+            mf.kernel()
+            return mp.dfmp2.DFMP2(mf)
+        mol = make_mol()
+        pt = make_qmmm_mp(mol).run()
+        g1 = pt.nuc_grad_method().kernel()
+        ref = numeric_grad(lambda c: make_qmmm_mp(make_mol(c)).run().e_tot, mol)
+        self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
 
     def test_df_mp2_grad_small_blocks(self):
         # max_memory = 0 forces the smallest blocks
