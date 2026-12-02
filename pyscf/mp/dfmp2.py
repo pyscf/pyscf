@@ -274,7 +274,7 @@ class DFRMP2(mp2.RMP2):
             self.t1 = np.zeros((nocc, nvir))
         return emp2, t2
 
-    Gradients = NotImplemented
+    Gradients = nuc_grad_method
 
 MP2 = DFMP2 = DFRMP2
 

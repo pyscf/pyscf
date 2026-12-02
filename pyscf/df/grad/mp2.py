@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# Copyright 2014-2025 The PySCF Developers. All Rights Reserved.
+# Copyright 2014-2026 The PySCF Developers. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -293,10 +293,10 @@ def grad_elec(mp_grad, t2, atmlst=None, verbose=logger.INFO):
     log = logger.new_logger(mp, verbose)
     time0 = logger.process_clock(), logger.perf_counter()
 
-    if not mp._scf.converged:
+    hf_dm1 = mp._scf.make_rdm1(mp.mo_coeff, mp.mo_occ)
+    fock = reduce(numpy.dot, (mp.mo_coeff.T, mp._scf.get_fock(dm=hf_dm1), mp.mo_coeff))
+    if abs(fock - numpy.diag(fock.diagonal())).max() > 1e-3:
         raise RuntimeError('DF-MP2 gradients does not support NHF (non-canonical HF)')
-    if t2 is None:
-        raise RuntimeError('DF-MP2 gradients require t2. Please rerun with `with_t2 = True`.')
 
     log.debug('Build mp2 rdm1 intermediates')
     d1 = mp2._gamma1_intermediates(mp, t2)
@@ -311,8 +311,6 @@ def grad_elec(mp_grad, t2, atmlst=None, verbose=logger.INFO):
     OA, VA, OF, VF = _index_frozen_active(mp.get_frozen_mask(), mp.mo_occ)
     orbo = mp.mo_coeff[:,OA]
     orbv = mp.mo_coeff[:,VA]
-
-    hf_dm1 = mp._scf.make_rdm1(mp.mo_coeff, mp.mo_occ)
 
     if atmlst is None:
         atmlst = range(mol.natm)
@@ -422,6 +420,3 @@ class Gradients(mp2_grad.Gradients):
     grad_elec = grad_elec
 
 Grad = Gradients
-
-from pyscf.mp import dfmp2
-dfmp2.DFRMP2.Gradients = lib.class_as_method(Gradients)

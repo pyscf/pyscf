@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# Copyright 2014-2025 The PySCF Developers. All Rights Reserved.
+# Copyright 2014-2026 The PySCF Developers. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -193,12 +193,20 @@ class KnownValues(unittest.TestCase):
         g1 = mp_scanner(mol1)[1]
         self.assertAlmostEqual(abs(g1 - ref).max(), 0, 6)
 
-    def test_requires_canonical_scf_reference(self):
+    def test_gradients_alias(self):
         mol = make_mol()
-        mf = scf.RHF(mol).density_fit(auxbasis=AUXBASIS)
-        mf.max_cycle = 1
-        mf.kernel()
-        pt = mp.dfmp2.DFMP2(mf).run()
+        pt = make_mp(mol).run()
+        self.assertTrue(isinstance(pt.Gradients(), dfmp2_grad.Gradients))
+
+    def test_requires_canonical_orbitals(self):
+        # Two occupied orbitals mixed: the Fock matrix in these orbitals is
+        # not diagonal
+        mol = make_mol()
+        mf = scf.RHF(mol).density_fit(auxbasis=AUXBASIS).run(conv_tol=1e-13)
+        mo_coeff = mf.mo_coeff.copy()
+        c, s = numpy.cos(.3), numpy.sin(.3)
+        mo_coeff[:,[3,4]] = mf.mo_coeff[:,[3,4]].dot([[c, -s], [s, c]])
+        pt = mp.dfmp2.DFMP2(mf, mo_coeff=mo_coeff).run()
         self.assertRaises(RuntimeError, pt.nuc_grad_method().kernel)
 
     def test_df_ump2_grad_not_implemented(self):
