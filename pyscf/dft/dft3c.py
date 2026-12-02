@@ -22,6 +22,7 @@ Composite 3c methods: B97-3c, r2SCAN-3c and wB97X-3c
 
 from pyscf import lib
 from pyscf import gto
+from pyscf.data import elements
 from pyscf.lib import logger
 
 # method name -> (basis, xc, ecp, auxbasis)
@@ -62,19 +63,27 @@ def dft3c(mf, method='b97-3c'):
 
     The molecular basis and ECPs are set to those of the method and
     ``mf.xc`` is set to the method name, from which the dispersion and
-    gCP/SRB corrections are derived automatically.  The RI-J auxiliary basis (def2-mTZVPP-RIJ) of B97-3c
-    and r2SCAN-3c is resolved from the basis_set_exchange package at
-    runtime when density fitting is enabled.  It covers H-Ar and Fe only;
-    other elements use def2-universal-jfit.  Without basis_set_exchange,
-    density fitting falls back to even-tempered functions.  wB97X-3c has
+    gCP/SRB corrections are derived automatically.
+
+    def2-mTZVP and def2-mTZVPP are valence-only basis sets from Rb on and
+    are used with the def2 ECPs.  B97-3c and r2SCAN-3c support H-Rn.
+    Th-Lr raise NotImplementedError because basis_set_exchange has no def2
+    ECPs for them.
+
+    The RI-J auxiliary basis (def2-mTZVPP-RIJ) of B97-3c and r2SCAN-3c is
+    resolved from the basis_set_exchange package at runtime when density
+    fitting is enabled.  It covers H-Ar and Fe only.  Other elements use
+    def2-universal-jfit, and a warning lists them.  Without
+    basis_set_exchange, density fitting falls back to even-tempered
+    functions.  wB97X-3c has
     no dedicated auxiliary basis and density fitting always falls back to
     even-tempered functions (an auto-aux basis can be requested
     explicitly).
 
     The method returns a new DFT3C object; the input SCF object itself is
     not modified.  Note however that the underlying Mole object is rebuilt
-    in place with the basis and ECPs of the method, since
-    the returned object shares ``mf.mol``.  Density fitting can be applied
+    in place with the basis and ECPs of the method, since the returned
+    object shares ``mf.mol``.  Density fitting can be applied
     before or after the 3c setup:
 
     >>> mf = dft.RKS(mol).dft3c('b97-3c').density_fit().run()
@@ -149,9 +158,13 @@ class DFT3C:
             self.mo_coeff = self.mo_occ = None
         mol = mol.copy()
         mol.basis = basis
-        atoms = sorted({a[0] for a in mol._atom})
+        atoms = sorted({elements._std_symbol_without_ghost(a[0]) for a in mol._atom})
         if ecp == 'def2-TZVP':
             atoms = [a for a in atoms if gto.charge(a) > 36]
+            if any(gto.charge(a) > 86 for a in atoms):
+                raise NotImplementedError(
+                    f'{method} is not available for elements beyond Rn: '
+                    'basis_set_exchange has no def2 ECPs for Th-Lr.')
         if ecp is None or not atoms:
             # Clear any ECPs left over from a previous 3c method so that
             # switching e.g. wb97x-3c -> b97-3c does not keep the ECPs of

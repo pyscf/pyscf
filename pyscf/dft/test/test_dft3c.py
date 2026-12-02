@@ -13,9 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import io
 import unittest
 
 from pyscf import dft, gto
+from pyscf.lib import logger
 
 try:
     import basis_set_exchange
@@ -94,14 +96,58 @@ class TestDFT3C(unittest.TestCase):
         default_model = dftd4.DFTD4Dispersion(mol, xc='r2scan-3c', atm=True)
         self.assertNotAlmostEqual(default_model.get_dispersion()['energy'], e, 6)
 
+    @skip_bse
+    def test_dft3c_def2_ecp_from_rb(self):
+        # def2-mTZVP(P) are valence-only from Rb on and need the def2 ECPs.
+        # The def2 ECP of I replaces 28 core electrons.
+        mol = gto.M(atom='C 0 0 0; I 0 0 2.14', basis='def2mtzvpp', spin=1, verbose=0)
+        for method in ('b97-3c', 'r2scan-3c'):
+            mf = dft.UKS(mol.copy()).dft3c(method)
+            self.assertEqual(sorted(mf.mol.ecp), ['I'], f'ECP atoms for {method}')
+            self.assertEqual(mf.mol.nelectron, 6 + 53 - 28, f'electron count for {method}')
+
+    @skip_bse
+    def test_dft3c_def2_ecp_labeled_atom(self):
+        # Atom labels such as I1 get the ECP of the element
+        mol = gto.M(atom='C 0 0 0; I1 0 0 2.14', basis='def2mtzvpp', spin=1, verbose=0)
+        mf = dft.UKS(mol).dft3c('r2scan-3c')
+        self.assertEqual(mf.mol.atom_nelec_core(1), 28)
+
+    @skip_bse
+    def test_dft3c_def2_ecp_lanthanide(self):
+        # PySCF's bundled def2 ECP file has no ECPs for Ce-Lu. They are
+        # taken from basis_set_exchange (28-electron core for Ce).
+        mol = gto.M(atom='Ce 0 0 0; O 0 0 1.8', basis='def2mtzvpp', verbose=0)
+        mf = dft.RKS(mol).dft3c('r2scan-3c')
+        self.assertEqual(sorted(mf.mol.ecp), ['Ce'])
+        self.assertEqual(mf.mol.nelectron, 58 + 8 - 28)
+
+    @skip_bse
+    def test_dft3c_actinide_not_supported(self):
+        mol = gto.M(atom='U 0 0 0; O 0 0 1.8', basis='def2mtzvpp', verbose=0)
+        with self.assertRaisesRegex(NotImplementedError, 'no def2 ECPs for Th-Lr'):
+            dft.RKS(mol).dft3c('r2scan-3c')
+
+    @skip_bse
+    def test_dft3c_rij_fallback_is_reported(self):
+        # def2-mTZVPP-RIJ covers H-Ar and Fe.  Br falls back to
+        # def2-universal-jfit with a warning, in both orders of density_fit
+        # and dft3c.
+        expected = {'H': 'def2-mTZVPP-RIJ', 'Br': 'def2-universal-jfit'}
+        mol = gto.M(atom='H 0 0 0; Br 0 0 1.4', basis='def2mtzvpp', verbose=0)
+        mf = dft.RKS(mol).dft3c('r2scan-3c')
+        mf.mol.verbose = logger.WARN
+        mf.mol.stdout = io.StringIO()
+        self.assertEqual(mf.density_fit().with_df.auxbasis, expected)
+        self.assertIn('def2-universal-jfit is used', mf.mol.stdout.getvalue())
+
+        mol = gto.M(atom='H 0 0 0; Br 0 0 1.4', basis='def2mtzvpp', verbose=0)
+        mf = dft.RKS(mol).density_fit().dft3c('r2scan-3c')
+        self.assertEqual(mf.with_df.auxbasis, expected)
+
     @skip_gcp
     @skip_bse
-    def test_dft3c_r2scan_3c_iodine(self):
-        # def2-mTZVPP is valence-only for I and uses the def2 ECP.
-        # def2-mTZVPP-RIJ does not cover I; def2-universal-jfit is used.
-        # The reference energy is from an independent assembly of
-        # r2SCAN-3c on PySCF (r2SCAN/def2-mTZVPP from BSE, def2 ECP,
-        # the same auxiliary basis, D4 with s9=2.0, ga=2.0, gc=1.0, gCP).
+    def test_dft3c_r2scan_3c_iodine_energy(self):
         mol = gto.M(atom='''
             C  0.     0.     0.
             I  0.     0.     2.14
@@ -109,28 +155,14 @@ class TestDFT3C(unittest.TestCase):
             H -0.513  0.889 -0.363
             H -0.513 -0.889 -0.363''', basis='def2mtzvpp', verbose=0)
         mf = dft.RKS(mol).dft3c('r2scan-3c').density_fit()
-        self.assertEqual(sorted(mf.mol.ecp), ['I'])
-        self.assertEqual(mf.mol.nelectron, 34)
-        self.assertEqual(mf.with_df.auxbasis['I'], 'def2-universal-jfit')
-        self.assertEqual(mf.with_df.auxbasis['C'], 'def2-mTZVPP-RIJ')
         mf.conv_tol = 1e-10
         e = mf.kernel()
+        # The reference comes from a separate r2SCAN-3c setup built on
+        # PySCF 2.15.1 (BSE def2-mTZVPP, def2 ECP for I, def2-mTZVPP-RIJ
+        # with def2-universal-jfit for I, D4 with s9=2.0, ga=2.0, gc=1.0,
+        # gCP).  It checks how dft3c assembles these parts.  It does not
+        # check the r2SCAN functional or the grids, which both setups share.
         self.assertAlmostEqual(e, -337.629680155128, 8)
-
-        mf2 = dft.RKS(mol.copy()).density_fit().dft3c('r2scan-3c')
-        self.assertEqual(mf2.with_df.auxbasis, mf.with_df.auxbasis)
-
-        mf3 = dft.RKS(mol.copy()).dft3c('b97-3c')
-        self.assertEqual(sorted(mf3.mol.ecp), ['I'])
-        self.assertEqual(mf3.mol.nelectron, 34)
-
-    @skip_bse
-    def test_dft3c_lanthanide_ecp(self):
-        # The bundled def2 ECP file has no ECPs for Ce-Lu
-        mol = gto.M(atom='Ce 0 0 0; O 0 0 1.8', basis='def2mtzvpp', verbose=0)
-        mf = dft.RKS(mol).dft3c('r2scan-3c')
-        self.assertEqual(sorted(mf.mol.ecp), ['Ce'])
-        self.assertEqual(mf.mol.nelectron, 66 - 28)
 
     @skip_bse
     def test_dft3c_basis(self):
@@ -271,11 +303,6 @@ class TestDFT3C(unittest.TestCase):
         mol = gto.M(atom='H 0 0 0; H 0 0 1', basis='def2mtzvpp', verbose=0)
         self.assertEqual(dft.RKS(mol).dft3c('r2scan-3c').density_fit().auxbasis,
                          'def2-mTZVPP-RIJ')
-
-        # elements outside def2-mTZVPP-RIJ fall back to def2-universal-jfit
-        mol = gto.M(atom='H 0 0 0; Br 0 0 1.4', basis='def2mtzvpp', verbose=0)
-        self.assertEqual(dft.RKS(mol).dft3c('r2scan-3c').density_fit().auxbasis,
-                         {'H': 'def2-mTZVPP-RIJ', 'Br': 'def2-universal-jfit'})
 
     def test_dft3c_no_bse_fallback(self):
         # Without basis_set_exchange, the RI-J auxiliary basis falls back

@@ -353,9 +353,15 @@ def bse_predefined_auxbasis(mol, basis, xc='HF', mp2fit=False):
 def predefined_auxbasis(mol, basis, xc='HF', mp2fit=False):
     '''Predefined auxiliary basis sets for the specified orbital basis set and
     XC functional. The searching starts from the Psi4 recommendation. If not
-    found, the record in BSE database will be used. If no matching basis set is
-    found, the function returns None. A dict of per-element basis sets is
-    returned when the predefined J-fit basis does not cover all elements.
+    found, the record in BSE database will be used.
+
+    Returns:
+        The name of the auxiliary basis set, or None if no matching basis set
+        is found. For the BSE-only J-fit basis sets in
+        DEFAULT_AUXBASIS_JFIT_BSE, a dict {atom: basis name} is returned when
+        the J-fit basis does not cover all elements of mol. The uncovered
+        elements use the fallback basis listed in DEFAULT_AUXBASIS_JFIT_BSE,
+        and a warning is issued.
     '''
     if not isinstance(basis, str):
         return None
@@ -388,7 +394,8 @@ def predefined_auxbasis(mol, basis, xc='HF', mp2fit=False):
                     missing.add(a)
             if not missing:
                 return auxbasis
-            logger.debug(mol, f'{fallback} is used for %s', ' '.join(missing))
+            logger.warn(mol, '%s is not available for %s. %s is used for these atoms.',
+                        auxbasis, ' '.join(sorted(missing)), fallback)
             return {a: fallback if a in missing else auxbasis for a in uniq_atoms}
     return bse_predefined_auxbasis(mol, basis, xc, mp2fit)
 
