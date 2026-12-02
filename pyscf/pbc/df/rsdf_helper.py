@@ -220,7 +220,11 @@ def _get_Lsmin(cell, Rcuts, uniq_atms, dimension=None):
         nimgs = [nimgs[0], 0, 0]
     elif dimension == 2:
         nimgs = [nimgs[0], nimgs[1], 0]
-    cell_all = pbctools.cell_plus_imgs(cell, nimgs)
+    # Only the atoms of cell_all are needed. Searching the space group of this
+    # large auxiliary cell would be expensive.
+    cell_nosymm = cell.copy(deep=False)
+    cell_nosymm.space_group_symmetry = False
+    cell_all = pbctools.cell_plus_imgs(cell_nosymm, nimgs)
     Rs_all = cell_all.atom_coords()
     natm_all = cell_all.natm
     atms_all = np.asarray([cell_all.atom_symbol(ia) for ia in range(natm_all)])

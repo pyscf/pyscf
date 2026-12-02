@@ -256,6 +256,57 @@ C  15.16687337 15.16687337 15.16687337
         self.assertAlmostEqual(lib.fp(cl2.atom_coords()), 4.791699273649499, 9)
         self.assertAlmostEqual(lib.fp(cl2._bas[:,gto.ATOM_OF]), -681.993543446207, 9)
 
+    def test_cell_plus_imgs_lattice(self):
+        # n images in both +/- directions make 2n+1 copies along each vector
+        numpy.random.seed(2)
+        a = numpy.random.random((3,3))*3
+        cl1 = pbcgto.M(a = a, unit='B', mesh = [3]*3,
+                       atom ='He .1 .0 .0; He .9 .8 .7', basis = 'ccpvdz')
+        for nimgs in ([1,2,3], [1,1,0], [0,0,0]):
+            ncopy = 2*numpy.array(nimgs) + 1
+            cl2 = tools.cell_plus_imgs(cl1, nimgs)
+            self.assertAlmostEqual(
+                abs(cl2.lattice_vectors() - ncopy[:,None]*a).max(), 0, 12)
+            self.assertEqual(cl2.natm, cl1.natm*numpy.prod(ncopy))
+            self.assertAlmostEqual(cl2.vol, cl1.vol*numpy.prod(ncopy), 9)
+
+    def test_cell_plus_imgs_magmom(self):
+        # issue 2791
+        cl1 = pbcgto.M(a = 3*numpy.eye(3), unit='B', magmom=[1, -1],
+                       atom ='H 0 0 0; H 1.5 1.5 1.5', basis = 'sto3g')
+        for magmom in ([1, -1], numpy.array([1, -1])):
+            cl1.magmom = magmom
+            cl2 = tools.cell_plus_imgs(cl1, [1,1,0])
+            self.assertEqual(list(cl2.magmom), [1, -1]*9)
+            # the input cell must not be modified
+            self.assertEqual(len(cl1.magmom), 2)
+
+    def test_cell_plus_imgs_with_symm(self):
+        # issue 2791
+        cl1 = pbcgto.M(a = 1.4 * numpy.eye(3),
+                       atom ='He .0 .0 .0',
+                       basis = 'ccpvdz',
+                       space_group_symmetry=True,
+                       symmorphic=False)
+        for nimgs in ([1,1,1], [1,1,0]):
+            cl2 = tools.cell_plus_imgs(cl1, nimgs)
+            ref = tools.super_cell(cl1, 2*numpy.array(nimgs)+1)
+            self.assertEqual(cl2.lattice_symmetry.nop, ref.lattice_symmetry.nop)
+
+    def test_rsdf_kuhf_ksymm_magmom(self):
+        # issue 2791: ferromagnetic H lattice, one unpaired electron per cell
+        from pyscf.pbc import scf as pbcscf
+        cell = pbcgto.M(atom='H 0 0 0', a=4*numpy.eye(3), basis='gth-szv',
+                        pseudo='gth-pade', magmom=[1], spin=8, verbose=0,
+                        space_group_symmetry=True)
+        kpts = cell.make_kpts([2,2,2], space_group_symmetry=True)
+        e_ref = pbcscf.KUHF(cell, kpts).density_fit().kernel()
+        mf = pbcscf.KUHF(cell, kpts).rs_density_fit()
+        e_tot = mf.kernel()
+        self.assertTrue(mf.converged)
+        self.assertAlmostEqual(e_tot, e_ref, 6)
+        self.assertEqual(mf.nelec, (8, 0))
+
     def test_super_cell_ecp(self):
         from pyscf.pbc import scf as pbcscf
         cell = pbcgto.M(atom='He 0 0 0', a=np.eye(3)*3., basis='ccecp-ccpvdz', pseudo='ccecp',
