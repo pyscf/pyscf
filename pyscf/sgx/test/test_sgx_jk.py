@@ -91,6 +91,28 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(abs(vjref-vj).max(), 0, 2)
         self.assertAlmostEqual(abs(vkref-vk).max(), 0, 2)
 
+    def test_sgx_jk_blocks(self):
+        # J and K with the grid in several blocks, as a small max_memory gives,
+        # against the grid in one block. get_jk_favorj raised an AssertionError.
+        mol = gto.M(atom='O 0 0 0; H 0 -0.757 0.587; H 0 0.757 0.587',
+                    basis='ccpvdz', verbose=0)
+        dm = scf.RHF(mol).get_init_guess()
+        sgxobj = sgx.SGX(mol)
+        sgxobj.grids = sgx_jk.get_gridss(mol, 0, 1e-10)
+        # Memory for two blocks of SGX_BLKSIZE points and one more point:
+        # ao, wao, fg and gv take 4 * nao doubles for each point.
+        npoints = 2 * sgx_jk.SGX_BLKSIZE + 1
+        self.assertGreater(sgxobj.grids.weights.size, 3 * npoints)
+        small_memory = (npoints + .5) * 4 * mol.nao * 8 / 1e6
+        for get_jk in (sgx_jk.get_jk_favorj, sgx_jk.get_jk_favork):
+            with self.subTest(get_jk=get_jk.__name__):
+                vjref, vkref = get_jk(sgxobj, dm)
+                with lib.temporary_env(sgxobj, max_memory=small_memory), \
+                     lib.temporary_env(lib, current_memory=lambda: (0, 0)):
+                    vj, vk = get_jk(sgxobj, dm)
+                self.assertAlmostEqual(abs(vjref-vj).max(), 0, 9)
+                self.assertAlmostEqual(abs(vkref-vk).max(), 0, 9)
+
     def test_dfj(self):
         mol = gto.Mole()
         mol.build(

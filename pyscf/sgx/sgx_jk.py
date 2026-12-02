@@ -985,8 +985,8 @@ def get_jk_favork(sgx, dm, hermi=1, with_j=True, with_k=True,
         blksize = max(1, blksize // SGX_BLKSIZE) * SGX_BLKSIZE
     else:
         # We need to store ao, wao, and fg, gv -> 2 + 2 * nset sets of size nao
-        blksize = min(ngrids, max(SGX_BLKSIZE,
-                      int(max_memory*1e6/8/(2 + 2 * nset))))
+        blksize = max(SGX_BLKSIZE, int(max_memory*1e6/8/((2 + 2 * nset) * nao)))
+        blksize = min(ngrids, blksize // SGX_BLKSIZE * SGX_BLKSIZE)
     tnuc = 0, 0
     for i0, i1 in lib.prange(0, ngrids, blksize):
         coords = grids.coords[i0:i1]
@@ -1169,8 +1169,9 @@ def get_jk_favorj(sgx, dm, hermi=1, with_j=True, with_k=True,
         blksize = max(1, blksize // SGX_BLKSIZE) * SGX_BLKSIZE
     else:
         # We need to store ao, wao, and fg, gv -> 2 + 2 * nset sets of size nao
-        blksize = min(ngrids, max(SGX_BLKSIZE,
-                      int(max_memory*1e6/8/((2 + 2 * nset) * nao))))
+        # Blocks must start at multiples of BLKSIZE, the unit of screen_index
+        blksize = max(SGX_BLKSIZE, int(max_memory*1e6/8/((2 + 2 * nset) * nao)))
+        blksize = min(ngrids, blksize // SGX_BLKSIZE * SGX_BLKSIZE)
     if sgx.fit_ovlp:
         for i0, i1 in lib.prange(0, ngrids, blksize):
             assert i0 % BLKSIZE == 0
