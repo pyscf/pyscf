@@ -132,7 +132,7 @@ ISOTOPE_MAIN = [
     158,   # Gd
     159,   # Tb
     162,   # Dy
-    165,   # Ho
+    165,   # Ho: 165Ho has 100% natural abundance in nuclear_g_factor.dat.
     168,   # Er
     169,   # Tm
     174,   # Yb

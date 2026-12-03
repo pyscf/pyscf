@@ -7920,6 +7920,9 @@ Bi GTH-PBE0-q5 GTH-HYB-q5
                                                    -0.37555450814866
     0.93471267207946       1    0.38573665209520
 
+# Bi q15: the l=2 channel has two projectors and requires h11, h12 and h22.
+# The missing h22 = -1.05687087357845 is restored from the original parameters:
+# https://github.com/juerghutter/GTH/blob/586c8cfd372b5841bd16fe7390af7354ece7443c/PBE0/Bi/q15/GTH-PARAMETER
 Bi GTH-PBE0-q15 GTH-HYB-q15
     2    3   10    0
     0.49575351030461       3   13.04445202017030    0.36104002719347    0.01315257283195

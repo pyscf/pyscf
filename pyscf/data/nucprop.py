@@ -143,13 +143,21 @@ def get_nuc_g_factor(symb_or_charge, mass=None):
     return g_nuc
 
 
-# Nuclear electric quadrupole moments
-# http://dx.doi.org/10.1016/j.adt.2015.12.002
-# Q in units of the barn (1 barn = 10-28 m2 ).
-# Entries are (mass number, nuclear spin, signed central Q value); uncertainties
-# in quadrupole_moment.txt are not part of Q. Excited reference states are noted.
-# Spin-1/2 assignments follow nuclear_g_factor.dat and have Q=0.
-# Remaining unmeasured entries retain zero placeholders.
+# Nuclear electric quadrupole moments from N. J. Stone,
+# "Table of nuclear electric quadrupole moments":
+# https://doi.org/10.1016/j.adt.2015.12.002
+# The source rows are included in quadrupole_moment.txt; match both the isotope
+# and its level energy when reading the I (spin) and Q columns.
+# Entries are (mass number, nuclear spin, Q in barn), with 1 barn = 1e-28 m^2.
+# Store the signed central Q value. Parenthesized digits give the uncertainty
+# in the last digits: Li-7 -0.0400(3) means Q=-0.0400 +/- 0.0003 barn, not the
+# previously transcribed +0.04003. Likewise, Ne-21 +0.102(8) gives Q=0.102.
+# Read I from the same source row: e.g. Lu-175 has I=7/2, not 2.
+# Spin-1/2 assignments use the bundled EasySpin nuclear_g_factor.dat, column 6;
+# these nuclei have Q=0 even though their spin is nonzero.
+# Excited reference states retain their listed level energies below. The Rn,
+# Ac, Th and Pa values use the estimates tabulated in the same Stone source.
+# At and Cm retain (I, Q)=(0, 0) placeholders for unavailable entries.
 ISOTOPE_QUAD_MOMENT = (
     (0  , 0.  , 0.       ),
     (2  , 1.  ,  0.00286 ),  # H
