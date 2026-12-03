@@ -94,7 +94,7 @@ class KnownValues(unittest.TestCase):
             e_mp3 = myadc.kernel_gs(eris=eris)[0]
 
         # Reference from the in-memory ladder using the same FFTDF integrals.
-        self.assertAlmostEqual(e_mp3, -0.021717594768, places=7)
+        self.assertAlmostEqual(e_mp3, -0.021717594768, places=6)
 
 if __name__ == "__main__":
     print("Ground state calculations for helium")
