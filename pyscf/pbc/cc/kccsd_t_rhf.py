@@ -139,7 +139,8 @@ def kernel(mycc, eris, t1=None, t2=None, max_memory=2000, verbose=logger.INFO):
     mem_now = lib.current_memory()[0]
     max_memory = max(0, mycc.max_memory - mem_now)
     blkmin = 4
-    # Bound the W and V tiles by the existing workspace budget.
+    # Choose the virtual block size using the original t3 workspace estimate
+    # of 2 * nkpts**3 * blksize**3 * nocc**3 * 16 bytes.
     vir_blksize = min(nvir, max(blkmin, int((max_memory*.9e6/16/nocc**3/nkpts**3/2)**(1./3))))
     tasks = []
     log.debug('max_memory %d MB (%d MB in use)', max_memory, mem_now)
