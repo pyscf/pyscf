@@ -1215,6 +1215,7 @@ This is the Gaussian fit version as described in doi:10.1063/5.0004046.''')
     to_gpu = lib.to_gpu
 
 def _hf1e_scf(mf, *args):
+    mf.dump_flags()
     logger.info(mf, '\n')
     logger.info(mf, '******** 1 electron system ********')
     mf.converged = True

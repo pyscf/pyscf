@@ -2631,6 +2631,7 @@ class RHF(SCF):
     to_gpu = lib.to_gpu
 
 def _hf1e_scf(mf, *args):
+    mf.dump_flags()
     logger.info(mf, '\n')
     logger.info(mf, '******** 1 electron system ********')
     mf.converged = True
