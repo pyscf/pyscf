@@ -175,6 +175,8 @@ class KnownValues(unittest.TestCase):
         ni = r_numint.RNumInt()
         ni.collinear = 'c'
         mf = mol.DKS()
+        # lib.fp(rho) is sensitive to the number of grid points
+        mf.grids.becke_weight_cutoff = 0
         grids = mf.grids.build()
         dm = mf.get_init_guess(mol, 'minao')
         rho = ni.get_rho(mol, dm, grids)
