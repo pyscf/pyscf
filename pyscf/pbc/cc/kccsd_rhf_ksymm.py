@@ -60,8 +60,8 @@ def update_amps(cc, t1, t2, eris):
     Foo = imdk.cc_Foo(kpts, kqrts, t1, t2, eris, rmat)
     Fvv = imdk.cc_Fvv(kpts, kqrts, t1, t2, eris, rmat)
     Fov = imdk.cc_Fov(kpts, kqrts, t1, t2, eris, rmat)
-    Loo = imdk.Loo(kpts, kqrts, t1, t2, eris, rmat)
-    Lvv = imdk.Lvv(kpts, kqrts, t1, t2, eris, rmat)
+    Loo = imdk.Loo(kpts, kqrts, t1, t2, eris, rmat, Foo=Foo)
+    Lvv = imdk.Lvv(kpts, kqrts, t1, t2, eris, rmat, Fvv=Fvv)
 
     Fov = Fov.todense()
 

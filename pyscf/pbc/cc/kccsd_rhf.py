@@ -72,8 +72,8 @@ def update_amps(cc, t1, t2, eris):
     Foo = imdk.cc_Foo(t1, t2, eris, kconserv)
     Fvv = imdk.cc_Fvv(t1, t2, eris, kconserv)
     Fov = imdk.cc_Fov(t1, t2, eris, kconserv)
-    Loo = imdk.Loo(t1, t2, eris, kconserv)
-    Lvv = imdk.Lvv(t1, t2, eris, kconserv)
+    Loo = imdk.Loo(t1, t2, eris, kconserv, Foo=Foo)
+    Lvv = imdk.Lvv(t1, t2, eris, kconserv, Fvv=Fvv)
 
     # Move energy terms to the other side
     for k in range(nkpts):
@@ -394,19 +394,18 @@ def energy(cc, t1, t2, eris):
     e = 0.0 + 1j * 0.0
     for ki in range(nkpts):
         e += 2 * einsum('ia,ia', fock[ki, :nocc, nocc:], t1[ki])
-    tau = np.zeros(shape=t2.shape, dtype=t2.dtype)
-    for ki in range(nkpts):
-        ka = ki
-        for kj in range(nkpts):
-            # kb = kj
-            tau[ki, kj, ka] = einsum('ia,jb->ijab', t1[ki], t1[kj])
-    tau += t2
     for ki in range(nkpts):
         for kj in range(nkpts):
             for ka in range(nkpts):
                 kb = kconserv[ki, ka, kj]
-                e += 2 * einsum('ijab,ijab', tau[ki, kj, ka], eris.oovv[ki, kj, ka])
-                e += -einsum('ijab,ijba', tau[ki, kj, ka], eris.oovv[ki, kj, kb])
+                t2_block = t2[ki, kj, ka]
+                if ka == ki:
+                    tau = einsum('ia,jb->ijab', t1[ki], t1[kj]).astype(t2.dtype, copy=False)
+                    tau += t2_block
+                else:
+                    tau = t2_block
+                e += 2 * einsum('ijab,ijab', tau, eris.oovv[ki, kj, ka])
+                e += -einsum('ijab,ijba', tau, eris.oovv[ki, kj, kb])
     e /= nkpts
     if abs(e.imag) > 1e-4:
         logger.warn(cc, 'Non-zero imaginary part found in KRCCSD energy %s', e)

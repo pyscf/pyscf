@@ -98,11 +98,15 @@ def cc_Fvv(kpts, kqrts, t1, t2, eris, rmat):
             Fac[ka_p] += einsum('ac,ae,cf->ef', fock, rmat_vv.conj(), rmat_vv)
     return Fac
 
-def Loo(kpts, kqrts, t1, t2, eris, rmat):
+def Loo(kpts, kqrts, t1, t2, eris, rmat, Foo=None):
     nkpts, nocc, nvir = t1.shape
     fov = eris.fock[:,:nocc,nocc:]
 
-    Lki = cc_Foo(kpts, kqrts, t1, t2, eris, rmat)
+    if Foo is None:
+        Lki = cc_Foo(kpts, kqrts, t1, t2, eris, rmat)
+    else:
+        Lki = ktensor.empty_like(Foo)
+        Lki.data[:] = Foo.data
     for ki_ibz in range(kpts.nkpts_ibz):
         ki = kpts.ibz2bz[ki_ibz]
         Lki[ki] += einsum('kc,ic->ki', fov[ki], t1[ki])
@@ -117,11 +121,15 @@ def Loo(kpts, kqrts, t1, t2, eris, rmat):
                 Lki[ki] += einsum('ki,km,in->mn', fock, rmat_oo.conj(), rmat_oo)
     return Lki
 
-def Lvv(kpts, kqrts, t1, t2, eris, rmat):
+def Lvv(kpts, kqrts, t1, t2, eris, rmat, Fvv=None):
     nkpts, nocc, nvir = t1.shape
     fov = eris.fock[:,:nocc,nocc:]
 
-    Lac = cc_Fvv(kpts, kqrts, t1, t2, eris, rmat)
+    if Fvv is None:
+        Lac = cc_Fvv(kpts, kqrts, t1, t2, eris, rmat)
+    else:
+        Lac = ktensor.empty_like(Fvv)
+        Lac.data[:] = Fvv.data
     for ka_ibz in range(kpts.nkpts_ibz):
         ka = kpts.ibz2bz[ka_ibz]
         Lac[ka] += -einsum('kc,ka->ac', fov[ka], t1[ka])
