@@ -1551,11 +1551,13 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
             ipe = numpy.asarray([abs(dot(x.conj(), x).real)
                                  for x in ext_X[k]])
             # next direction: orthogonalize the image against the root's
-            # subspace [Xs; Xe]
+            # subspace [Xs; Xe]. Its linear dependency is measured relative
+            # to the image.
+            nsq_a1 = abs(dot(a1.conj(), a1).real)
             x_new = a1 - ((Xs.conj() @ a1) / ip) @ Xs \
                        - ((Xe.conj() @ a1) / ipe) @ Xe
             nsq = abs(dot(x_new.conj(), x_new).real)
-            if nsq > lindep:
+            if nsq > lindep * nsq_a1:
                 x_new /= nsq ** .5
                 new_dir1[k].append(x_new)
 
