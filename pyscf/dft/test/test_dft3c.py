@@ -145,6 +145,20 @@ class TestDFT3C(unittest.TestCase):
         mf = dft.RKS(mol).density_fit().dft3c('r2scan-3c')
         self.assertEqual(mf.with_df.auxbasis, expected)
 
+    @skip_bse
+    def test_dft3c_rij_fallback_labeled_atoms(self):
+        # The fallback dict is keyed by element, so it also covers atom labels
+        # that were not in the molecule it was made for (here after a reset).
+        mol = gto.M(atom='H 0 0 0; I 0 0 1.61; I1 0 0 4.5', spin=1, verbose=0)
+        mf = dft.UKS(mol).dft3c('r2scan-3c').density_fit()
+        self.assertEqual(mf.with_df.auxbasis,
+                         {'H': 'def2-mTZVPP-RIJ', 'I': 'def2-universal-jfit'})
+        mf.reset(gto.M(atom='H 0 0 0; I2 0 0 1.61', verbose=0))
+        mf.with_df.build()
+        auxmol = mf.with_df.auxmol
+        nbas = [sum(auxmol._bas[:, 0] == i) for i in range(auxmol.natm)]
+        self.assertGreater(nbas[1], 0, 'I2 got no auxiliary basis')
+
     @skip_gcp
     @skip_bse
     def test_dft3c_r2scan_3c_iodine_energy(self):

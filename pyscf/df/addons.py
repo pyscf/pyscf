@@ -191,7 +191,8 @@ def make_auxbasis(mol, *, xc='HF', mp2fit=False):
             balias = balias.split('g')[0] + 'g'
         default_auxbasis = predefined_auxbasis(mol, balias, xc, mp2fit)
         if isinstance(default_auxbasis, dict):
-            auxbasis = dict(default_auxbasis)
+            auxbasis = {a: default_auxbasis[elements._std_symbol_without_ghost(a)] 
+                        for a in uniq_atoms}
         elif default_auxbasis:
             auxbasis = {a: default_auxbasis for a in uniq_atoms}
             logger.debug(mol, 'Default auxbasis %s is applied universally', default_auxbasis)
@@ -222,7 +223,7 @@ def make_auxbasis(mol, *, xc='HF', mp2fit=False):
                 balias = balias.split('g')[0] + 'g'
             auxb = predefined_auxbasis(mol, balias, xc, mp2fit)
             if isinstance(auxb, dict):
-                auxb = auxb.get(k)
+                auxb = auxb.get(elements._std_symbol_without_ghost(k))
             if auxb is not None:
                 try:
                     gto.basis.load(auxb, elements._std_symbol_without_ghost(k))
@@ -358,8 +359,10 @@ def predefined_auxbasis(mol, basis, xc='HF', mp2fit=False):
     Returns:
         The name of the auxiliary basis set, or None if no matching basis set
         is found. For the BSE-only J-fit basis sets in
-        DEFAULT_AUXBASIS_JFIT_BSE, a dict {atom: basis name} is returned when
-        the J-fit basis does not cover all elements of mol. The uncovered
+        DEFAULT_AUXBASIS_JFIT_BSE, a dict {element: basis name} is returned when
+        the J-fit basis does not cover all elements of mol. The keys are bare 
+        element symbols (labels such as I1 and ghost prefixes are removed), so 
+        the dict also applies to other labels of the same elements.The uncovered
         elements use the fallback basis listed in DEFAULT_AUXBASIS_JFIT_BSE,
         and a warning is issued.
     '''
@@ -385,18 +388,19 @@ def predefined_auxbasis(mol, basis, xc='HF', mp2fit=False):
         if bse.basis_set_exchange is not None and not is_hybrid_xc(xc):
             auxbasis, fallback = DEFAULT_AUXBASIS_JFIT_BSE[pyscf_basis_alias]
             logger.debug(mol, f'predefined JFIT basis set {auxbasis} for {xc}')
-            uniq_atoms = {a[0] for a in mol._atom}
+            uniq_elements = {elements._std_symbol_without_ghost(a[0]) 
+                             for a in mol._atom}
             missing = set()
-            for a in uniq_atoms:
+            for e in uniq_elements:
                 try:
-                    gto.basis.load(auxbasis, elements._std_symbol_without_ghost(a))
+                    gto.basis.load(auxbasis, e)
                 except BasisNotFoundError:
-                    missing.add(a)
+                    missing.add(e)
             if not missing:
                 return auxbasis
-            logger.warn(mol, '%s is not available for %s. %s is used for these atoms.',
+            logger.warn(mol, '%s is not available for %s. %s is used for these elements.',
                         auxbasis, ' '.join(sorted(missing)), fallback)
-            return {a: fallback if a in missing else auxbasis for a in uniq_atoms}
+            return {e: fallback if e in missing else auxbasis for e in uniq_elements}
     return bse_predefined_auxbasis(mol, basis, xc, mp2fit)
 
 del (DFBASIS, ETB_BETA, FIRST_ETB_ELEMENT)
