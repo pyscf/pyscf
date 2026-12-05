@@ -89,7 +89,7 @@ def analyze(casscf, mo_coeff=None, ci=None, verbose=None,
     label = casscf.mol.ao_labels()
     if (isinstance(ci, (list, tuple, RANGE_TYPE)) and
         not isinstance(casscf.fcisolver, addons.StateAverageFCISolver)):
-        log.warn('Mulitple states found in CASCI/CASSCF solver. Density '
+        log.warn('Multiple states found in CASCI/CASSCF solver. Density '
                  'matrix of the first state is generated in .analyze() function.')
         civec = ci[0]
     else:
