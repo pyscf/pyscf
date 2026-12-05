@@ -20,6 +20,7 @@ from pyscf import scf
 from pyscf import mp
 from pyscf import df
 from pyscf.df.grad import mp2 as dfmp2_grad
+from pyscf.mp import dfmp2_native
 
 AUXBASIS = 'ccpvdz-jkfit'
 RIBASIS = 'ccpvdz-ri'
@@ -183,6 +184,65 @@ class KnownValues(unittest.TestCase):
         mp_grad.auxbasis_response = False
         g1 = mp_grad.kernel()
         self.assertTrue(abs(g1 - ref).max() > 1e-5)
+
+    def test_rdm1_relaxed_against_dfmp2_native(self):
+        # dfmp2_native solves its own response equations for the relaxed
+        # density; both sides use a conventional SCF and the same RI basis.
+        mol = make_mol()
+        pt = make_mp(mol, ribasis=RIBASIS, df_scf=False)
+        pt.kernel()
+        g = pt.nuc_grad_method()
+        g.kernel()
+        ref = dfmp2_native.DFMP2(pt._scf, auxbasis=RIBASIS)
+        ref.kernel()
+        # The agreement is limited by the CPHF tolerance on both sides.
+        self.assertAlmostEqual(abs(g.make_rdm1_relaxed() - ref.make_rdm1_relaxed()).max(), 0, 7)
+        self.assertAlmostEqual(abs(g.make_rdm1_relaxed(ao_repr=True)
+                                   - ref.make_rdm1_relaxed(ao_repr=True)).max(), 0, 7)
+
+    def test_rdm1_relaxed_frozen_against_dfmp2_native(self):
+        mol = make_mol()
+        pt = make_mp(mol, frozen=1, ribasis=RIBASIS, df_scf=False)
+        pt.kernel()
+        g = pt.nuc_grad_method()
+        g.kernel()
+        ref = dfmp2_native.DFMP2(pt._scf, frozen=1, auxbasis=RIBASIS)
+        ref.kernel()
+        self.assertAlmostEqual(abs(g.make_rdm1_relaxed() - ref.make_rdm1_relaxed()).max(), 0, 7)
+
+    def test_dip_moment_against_finite_field(self):
+        # The DF-MP2 energy in a field F added to the core Hamiltonian as F.r
+        # gives mu = sum_A Z_A R_A - dE/dF.
+        mol = make_mol()
+        pt = make_mp(mol)
+        pt.kernel()
+        g = pt.nuc_grad_method()
+        g.kernel()
+        dip = g.dip_moment(unit='AU', verbose=0)
+
+        r = mol.intor('int1e_r')
+        def energy(field):
+            mf = scf.RHF(mol).density_fit(auxbasis=AUXBASIS)
+            h = mf.get_hcore()
+            mf.get_hcore = lambda *args: h + numpy.einsum('x,xij->ij', field, r)
+            mf.conv_tol = 1e-13
+            # The MP2 energy is not variational in the orbitals and the step
+            # below scales energy errors by 5000, so the orbitals are converged too.
+            mf.conv_tol_grad = 1e-9
+            mf.kernel()
+            return mp.dfmp2.DFMP2(mf).run().e_tot
+        step = 1e-4
+        nuc = numpy.einsum('i,ix->x', mol.atom_charges(), mol.atom_coords())
+        for x in range(3):
+            f = numpy.zeros(3)
+            f[x] = step
+            ref = nuc[x] - (energy(f) - energy(-f)) / (2 * step)
+            self.assertAlmostEqual(dip[x], ref, 6, msg='dipole component %d' % x)
+
+    def test_rdm1_relaxed_before_kernel(self):
+        g = make_mp(make_mol()).nuc_grad_method()
+        with self.assertRaises(RuntimeError):
+            g.make_rdm1_relaxed()
 
     def test_df_mp2_grad_scanner(self):
         mol = make_mol()

@@ -379,6 +379,10 @@ def grad_elec(mp_grad, t2, atmlst=None, verbose=logger.INFO):
     # Hartree-Fock part contribution
     dm1p = hf_dm1 + dm1*2
     dm1 += hf_dm1
+    # The relaxed one-particle density (AO basis, SCF part included) that the
+    # Hellmann-Feynman term below contracts with h1: it is dE/dh, so one-electron
+    # properties such as the dipole moment follow from it without a second solve.
+    mp_grad.rdm1_relaxed = dm1
     zeta += rhf_grad.make_rdm1e(mo_energy, mo_coeff, mp.mo_occ)
 
     # The derivative of the separable part of the 2-PDM.  In the conventional

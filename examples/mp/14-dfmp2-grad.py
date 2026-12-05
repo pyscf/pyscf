@@ -23,7 +23,10 @@ basis = 'cc-pVDZ')
 # auxiliary basis.
 mf = mol.RHF().density_fit(auxbasis='cc-pvdz-jkfit').run()
 pt = mf.MP2().run()
-pt.nuc_grad_method().kernel()
+mp_grad = pt.nuc_grad_method()
+mp_grad.kernel()
+# The gradient evaluation forms the relaxed density; the dipole needs no extra solve.
+mp_grad.dip_moment()
 
 # Use a different auxiliary basis for the correlation energy, and freeze the
 # lowest occupied orbital.  Assign a new DF object. Changing pt.with_df.auxbasis
