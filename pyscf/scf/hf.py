@@ -913,8 +913,10 @@ to make the density matrix consistent with the density matrix obtained
         Two-particle density matrix, 4D ndarray
     '''
     dm1 = make_rdm1(mo_coeff, mo_occ, **kwargs)
-    dm2 = (numpy.einsum('ij,kl->ijkl', dm1, dm1)
-         - numpy.einsum('ij,kl->iklj', dm1, dm1)/2)
+    dm2 = numpy.einsum('ij,kl->ijkl', dm1, dm1)
+    # Subtract exchange slice-by-slice to avoid an extra N^4 temporary
+    for p in range(dm1.shape[0]):
+        dm2[p] -= 0.5 * dm1[:, :, None] * dm1[p]
     return dm2
 
 ################################################
