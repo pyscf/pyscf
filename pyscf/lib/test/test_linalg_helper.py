@@ -226,10 +226,28 @@ class KnownValues(unittest.TestCase):
         tol = 1e-8
         aop = lambda x: x.dot(a.T)
         with self.assertRaises(RuntimeError):
-            linalg_helper.krylov(aop, b, tol=tol, max_cycle=12, restart=0)
-        c = linalg_helper.krylov(aop, b, tol=tol, max_cycle=12, restart=3,
+            linalg_helper.krylov(aop, b, tol=tol, max_cycle=20, restart=0)
+        c = linalg_helper.krylov(aop, b, tol=tol, max_cycle=20, restart=3,
                                  verbose=0)
-        self.assertLess(abs(aop(c) + c - b).max(), 1e-6)
+        self.assertLess(numpy.linalg.norm(aop(c) + c - b), tol)
+
+    def test_krylov_restart_small_residual(self):
+        # The first Krylov subspace build stops for linear dependence at a
+        # residual of about lindep**.5, above the tolerance.  The restart
+        # from this residual must not be stopped by lindep again.
+        tol = 1e-10
+        lindep = max(tol**2, numpy.finfo(float).eps)
+        numpy.random.seed(3)
+        n = 12
+        a = numpy.random.random((n, n)) * .1
+        a = a + a.T
+        b = numpy.random.randn(n)
+        ref = numpy.linalg.solve(numpy.eye(n) + a, b)
+        aop = lambda x: x.dot(a.T)
+        c = linalg_helper.krylov(aop, b, tol=tol, lindep=lindep, restart=0, verbose=0)
+        self.assertGreater(abs(ref - c).max(), 1e-9)
+        c = linalg_helper.krylov(aop, b, tol=tol, lindep=lindep, restart=1)
+        self.assertAlmostEqual(abs(ref - c).max(), 0, 9)
 
     def test_krylov_near_parallel_fallback(self):
         # Near-parallel right-hand sides: the shared Krylov subspace cannot
@@ -245,6 +263,59 @@ class KnownValues(unittest.TestCase):
         c = linalg_helper.krylov(aop, b, tol=tol, lindep=1e-13, verbose=0)
         residual = abs(aop(c) + c - b).max()
         self.assertLess(residual, 10 * tol)
+
+    def test_krylov_fallback_after_max_cycle(self):
+        # The shared subspace is built until max_cycle (the dimension of the
+        # problem) and the per-root fallback takes over from it.
+        tol = 1e-9
+        lindep = max(tol**2, numpy.finfo(float).eps)
+        rng = numpy.random.default_rng(0)
+        n = 12
+        q = numpy.linalg.qr(rng.standard_normal((n, n)))[0]
+        a = (q * numpy.repeat([.1, .5, 1.5], 4)).dot(q.T)
+        base = rng.standard_normal((4, n))
+        mix = rng.standard_normal((2, 4))
+        b = 1e5 * numpy.vstack([base, mix.dot(base) + 1e-7 * rng.standard_normal((2, n))])
+        aop = lambda x: x.dot(a.T)
+        c = linalg_helper.krylov(aop, b, tol=tol, lindep=lindep, verbose=0)
+        residual = numpy.linalg.norm(aop(c) + c - b, axis=1).max()
+        self.assertLess(residual, 10 * tol)
+
+    def test_krylov_fallback_dependent_trial_vectors(self):
+        # Three clusters of eigenvalues and right-hand sides of very
+        # different norms: the trial vectors of the shared subspace are
+        # linearly dependent, and the projected system of the per-root
+        # fallback can be singular to working precision.  These roots are
+        # then solved one by one.
+        tol = 1e-9
+        lindep = max(tol**2, numpy.finfo(float).eps)
+        rng = numpy.random.default_rng(12)
+        n = 12
+        q = numpy.linalg.qr(rng.standard_normal((n, n)))[0]
+        ev = numpy.repeat([.1, .5, 1.5], 5)[:n] + 1e-9 * rng.standard_normal(n)
+        a = (q * ev).dot(q.T)
+        b = rng.standard_normal((4, n)) * numpy.array([1e4, 1., 1e-5, 1e-8])[:,None]
+        aop = lambda x: x.dot(a.T)
+        c = linalg_helper.krylov(aop, b, tol=tol, lindep=lindep, verbose=0)
+        residual = numpy.linalg.norm(aop(c) + c - b, axis=1).max()
+        self.assertLess(residual, tol)
+
+    def test_krylov_restart_with_x0(self):
+        # With an initial guess, the right-hand sides of the solver are the
+        # small residuals of the guess
+        tol = 1e-9
+        lindep = max(tol**2, numpy.finfo(float).eps)
+        rng = numpy.random.default_rng(0)
+        n = 40
+        a = rng.random((n, n)) * (1.2 / n)
+        a = a + a.T
+        b = rng.standard_normal((4, n))
+        ref = numpy.linalg.solve(numpy.eye(n) + a, b.T).T
+        x0 = ref + 1e-6 * rng.standard_normal(ref.shape)
+        aop = lambda x: x.dot(a.T)
+        c = linalg_helper.krylov(aop, b, x0=x0, tol=tol, lindep=lindep, verbose=0)
+        residual = numpy.linalg.norm(aop(c) + c - b, axis=1).max()
+        self.assertLess(residual, tol)
 
     def test_dgeev(self):
         numpy.random.seed(12)
