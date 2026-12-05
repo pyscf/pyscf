@@ -284,7 +284,7 @@ class KMP2_stagger(kmp2.KMP2):
         #   Basic info
         self.nkpts = len(self.kpts)
         self.frozen = frozen
-        self.khelper = kpts_helper.KptsHelper(self.cell, self.kpts)
+        self.khelper = kpts_helper.KptsHelper(self.cell, self.kpts, init_symm_map=False)
 
         #   Mesh info for the staggered mesh method
         self.kpts_vir = kpts_vir

@@ -337,7 +337,7 @@ class GCCSD(gccsd.GCCSD):
         if not isinstance(mf, scf.kghf.KGHF):
             mf = mf.to_ghf()
         self.kpts = mf.kpts
-        self.khelper = kpts_helper.KptsHelper(mf.cell, mf.kpts)
+        self.khelper = kpts_helper.KptsHelper(mf.cell, mf.kpts, init_symm_map=False)
         gccsd.GCCSD.__init__(self, mf, frozen, mo_coeff, mo_occ)
 
     @property
