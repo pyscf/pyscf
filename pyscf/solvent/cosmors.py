@@ -288,7 +288,7 @@ def get_pcm_parameters(mf, step=0.2):
     volume = float(get_sas_volume(mf.with_solvent.surface, step))
     scf_summary = mf.scf_summary
     E_diel = float(scf_summary['e_solvent'])
-    E_tot = float(scf_summary['nuc'] + scf_summary['e1'] + scf_summary['e2'] + E_diel)
+    E_tot = float(mf.e_tot)
 
     # atoms
     atom_idxs = list(range(1, 1 + mf.mol.natm))

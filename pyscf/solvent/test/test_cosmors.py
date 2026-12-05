@@ -20,6 +20,7 @@ import unittest
 import io, re
 import numpy
 from pyscf import gto, scf, dft
+from pyscf.scf import dispersion
 from pyscf.solvent import pcm, cosmors
 from pyscf.data.nist import BOHR as _BOHR
 
@@ -83,6 +84,16 @@ class TestCosmoRS(unittest.TestCase):
         self.assertAlmostEqual(ps['energies']['e_tot'], -112.953044138, 5)
         self.assertAlmostEqual(ps['energies']['e_diel'], -0.0023256022, 5)
         self.assertAlmostEqual(ps['pcm_data']['area'] * _BOHR**2, 64.848604, 2)
+
+    @unittest.skipIf(dispersion.dftd3 is None, 'DFTD3 not installed')
+    def test_total_energy_includes_dispersion(self):
+        # e_tot must match mf.e_tot, which contains the D3 energy
+        mf = dft.RKS(mol, xc='b3lyp').PCM(cm0)
+        mf.disp = 'd3bj'
+        mf.kernel()
+        self.assertTrue(abs(mf.scf_summary['dispersion']) > 1e-4)
+        ps = cosmors.get_pcm_parameters(mf)
+        self.assertAlmostEqual(ps['energies']['e_tot'], mf.e_tot, 9)
 
     def test_occ_charge_split_is_exact(self):
         # The COSMO equations are linear in the surface potential, so the
