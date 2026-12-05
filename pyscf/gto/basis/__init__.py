@@ -262,7 +262,7 @@ ALIAS = {
     'stuttgartdz': 'stuttgart_dz.dat',
     'stuttgartrlc': 'stuttgart_dz.dat',
     'stuttgartrsc': 'stuttgart_rsc.dat',
-    'stuttgartrsc_mdf': 'cc-pvdz-pp.dat',
+    'stuttgartrscmdf': 'cc-pvdz-pp.dat',
     #'stuttgartrsc_mwb': 'stuttgart_rsc.dat',
     'ccpwcvdzpp' : 'cc-pwCVDZ-PP.dat',
     'ccpwcvtzpp' : 'cc-pwCVTZ-PP.dat',
@@ -803,7 +803,7 @@ def load_ecp(filename_or_basisname, symb):
 
 # PP_NAME_PATTERN follows the convention of CP2K orbital basis and pseudo names
 # https://pierre-24.github.io/cp2k-basis/users/basis_sets_and_pseudos
-PP_NAME_PATTERN = re.compile(r'^GTH(-SOC)?-[A-Z0-9]+(-SOC)?-Q\d+$')
+PP_NAME_PATTERN = re.compile(r'^GTH(-SOC)?-[A-Z0-9]+(-SOC)?-Q\d+(_OLD)?$')
 
 def load_pseudo(filename_or_basisname, symb):
     '''Parses PP database file
@@ -818,7 +818,7 @@ def load_pseudo(filename_or_basisname, symb):
         # eariler versions. The default one in earlier versions are renamed to
         # *-GTH-q9_old in the new database (see GTH_POTENTIALS).
         with_soc = 'SOC' in name
-        name = name.replace('-SOC', '').replace('-Q', '-q')
+        name = name.replace('-SOC', '').replace('-Q', '-q').replace('_OLD', '_old')
         return parse_cp2k_pp._load_GTH_POTENTIALS(
             name, symb, _GTH_PP_DIR, with_soc)
 
