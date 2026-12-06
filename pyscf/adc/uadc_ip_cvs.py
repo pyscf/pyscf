@@ -2597,7 +2597,6 @@ def make_rdm1_eigenvectors(adc, L, R):
             rdm1_a[nocc_a:, ncvs:nocc_a] += lib.einsum('i,i,LA->AL', L_a, R_a, t1_3_a_ve, optimize=True)
             rdm1_a[nocc_a:, ncvs:nocc_a] += lib.einsum('i,i,LA->AL', L_b, R_b, t1_3_a_ve, optimize=True)
 
-    if adc.method == "adc(3)":
         # class 120, rdm1_a
         rdm1_a[:ncvs, :ncvs] -= lib.einsum('i,aIi,Ja->IJ', L_a, R_aaa_ecc_u, t1_2_a_xe, optimize=True)
         rdm1_a[:ncvs, :ncvs] -= lib.einsum('aJi,i,Ia->IJ', L_aaa_ecc_u, R_a, t1_2_a_xe, optimize=True)
@@ -3440,7 +3439,6 @@ def make_rdm1_eigenvectors(adc, L, R):
             rdm1_b[nocc_b:, ncvs:nocc_b] += lib.einsum('i,i,LA->AL', L_a, R_a, t1_3_b_ve, optimize=True)
             rdm1_b[nocc_b:, ncvs:nocc_b] += lib.einsum('i,i,LA->AL', L_b, R_b, t1_3_b_ve, optimize=True)
 
-    if adc.method == "adc(3)":
         # class 120, rdm1_b
         rdm1_b[:ncvs, :ncvs] -= lib.einsum('i,aIi,Ja->IJ', L_a, R_bba_ecc, t1_2_b_xe, optimize=True)
         rdm1_b[:ncvs, :ncvs] -= lib.einsum('i,aIi,Ja->IJ', L_b, R_bbb_ecc_u, t1_2_b_xe, optimize=True)
@@ -5312,7 +5310,6 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
         rdm1_b[nocc_b:, nocc_b:] -= lib.einsum('Aij,i,jB->AB', L_bbb_ecc_u, R_b, t1_2_b_xe, optimize=True)
         rdm1_b[nocc_b:, nocc_b:] -= lib.einsum('Aij,i,jB->AB', L_bbb_ecv, R_b, t1_2_b_ve, optimize=True)
 
-        # blocks ki, ai, ak: the transpositions, taken again
         rdm1_a[ncvs:nocc_a, :ncvs] = rdm1_a[:ncvs, ncvs:nocc_a].T
         rdm1_b[ncvs:nocc_b, :ncvs] = rdm1_b[:ncvs, ncvs:nocc_b].T
         rdm1_a[nocc_a:, :ncvs] = rdm1_a[:ncvs, nocc_a:].T
