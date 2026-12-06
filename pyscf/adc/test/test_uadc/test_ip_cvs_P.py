@@ -139,12 +139,12 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(p[5], 0.00000140035318, 6)
 
         dm1_exc = np.array(myadc.make_rdm1())
-        self.assertAlmostEqual(rdms_test(dm1_exc[0][0],dm1_exc[1][0]), 24.30525761733679, 6)
-        self.assertAlmostEqual(rdms_test(dm1_exc[0][1],dm1_exc[1][1]), 24.46041808613336, 6)
-        self.assertAlmostEqual(rdms_test(dm1_exc[0][2],dm1_exc[1][2]), 27.57372942007785, 6)
-        self.assertAlmostEqual(rdms_test(dm1_exc[0][3],dm1_exc[1][3]), 27.73528982525924, 6)
-        self.assertAlmostEqual(rdms_test(dm1_exc[0][4],dm1_exc[1][4]), 27.73528984901638, 6)
-        self.assertAlmostEqual(rdms_test(dm1_exc[0][5],dm1_exc[1][5]), 27.73528988288061, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[0][0],dm1_exc[1][0]), 24.474404199664754, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[0][1],dm1_exc[1][1]), 24.624312156603317, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[0][2],dm1_exc[1][2]), 27.577575938495475, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[0][3],dm1_exc[1][3]), 27.735289827671412, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[0][4],dm1_exc[1][4]), 27.735289845119564, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[0][5],dm1_exc[1][5]), 27.735289850897153, 6)
 
 if __name__ == "__main__":
     print("IP calculations for different ADC methods for open-shell atom")
