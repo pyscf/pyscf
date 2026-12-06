@@ -64,6 +64,8 @@ State any material review or validation gaps.
   an ordinary setup step.
 - When rejecting an unsupported feature or option combination, provide an error
   message that clearly identifies the limitation.
+- Accept an unsupported input or option combination if the normal call path
+  stops early with a clear error.
 - Remove debugging code accidentally left in the contribution, such as
   breakpoints and temporary diagnostic output.
 - Tie requests for guards or recovery to concrete failure modes in supported
@@ -122,6 +124,8 @@ State any material review or validation gaps.
 - Match test complexity to behavioral risk. Flag fixtures, factories, helper
   layers, or parameter matrices that do not materially simplify meaningful tests.
   Avoid exhaustive combinations of methods and options without a concrete reason.
+- Compare accepted public options and aliases with existing implementations,
+  callers, and tests.
 
 ## PR context
 
