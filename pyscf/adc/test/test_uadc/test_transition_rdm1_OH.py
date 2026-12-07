@@ -13,6 +13,7 @@
 # limitations under the License.
 #
 # Author: Ning-Yuan Chen <cny003@outlook.com>
+#         Alexander Sokolov <alexander.y.sokolov@gmail.com>
 #
 import unittest
 import numpy as np
