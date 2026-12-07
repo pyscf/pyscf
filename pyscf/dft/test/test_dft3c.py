@@ -125,7 +125,7 @@ class TestDFT3C(unittest.TestCase):
     @skip_bse
     def test_dft3c_actinide_not_supported(self):
         mol = gto.M(atom='U 0 0 0; O 0 0 1.8', basis='def2mtzvpp', verbose=0)
-        with self.assertRaisesRegex(NotImplementedError, 'no def2 ECPs for Th-Lr'):
+        with self.assertRaisesRegex(NotImplementedError, 'no def2 ECPs for Fr-Lr'):
             dft.RKS(mol).dft3c('r2scan-3c')
 
     @skip_bse

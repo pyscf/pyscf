@@ -67,7 +67,7 @@ def dft3c(mf, method='b97-3c'):
 
     def2-mTZVP and def2-mTZVPP are valence-only basis sets from Rb on and
     are used with the def2 ECPs.  B97-3c and r2SCAN-3c support H-Rn.
-    Th-Lr raise NotImplementedError because basis_set_exchange has no def2
+    Fr-Lr raise NotImplementedError because basis_set_exchange has no def2
     ECPs for them.
 
     The RI-J auxiliary basis (def2-mTZVPP-RIJ) of B97-3c and r2SCAN-3c is
@@ -164,7 +164,7 @@ class DFT3C:
             if any(gto.charge(a) > 86 for a in atoms):
                 raise NotImplementedError(
                     f'{method} is not available for elements beyond Rn: '
-                    'basis_set_exchange has no def2 ECPs for Th-Lr.')
+                    'basis_set_exchange has no def2 ECPs for Fr-Lr.')
         if ecp is None or not atoms:
             # Clear any ECPs left over from a previous 3c method so that
             # switching e.g. wb97x-3c -> b97-3c does not keep the ECPs of
