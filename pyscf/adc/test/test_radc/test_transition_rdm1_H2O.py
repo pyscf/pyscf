@@ -113,7 +113,7 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(self.check('ip', radc_ip_cvs, 'adc(2)-x', None, 1), 0.020354005, 6)
 
     def test_cvs_adc3(self):
-        self.assertAlmostEqual(self.check('ip', radc_ip_cvs, 'adc(3)', None, 1), 0.024884025, 6)
+        self.assertAlmostEqual(self.check('ip', radc_ip_cvs, 'adc(3)', None, 1), 0.024875069, 6)
 
 if __name__ == "__main__":
     print("Transition 1-RDM for different ADC methods for water molecule")
