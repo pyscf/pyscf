@@ -2870,6 +2870,9 @@ def make_rdm1_eigenvectors(adc, L, R):
     nmo_a = nocc_a + nvir_a
     nmo_b = nocc_b + nvir_b
 
+    occ_list_a = range(nocc_a)
+    occ_list_b = range(nocc_b)
+
     t2_1_a = adc.t2[0][0][:]
     t2_1_ab = adc.t2[0][1][:]
     t2_1_b = adc.t2[0][2][:]
@@ -2972,8 +2975,8 @@ def make_rdm1_eigenvectors(adc, L, R):
             t1_3_b = adc.t1[1][1][:]
 
     # class 000
-    rdm1_a[:nocc_a,:nocc_a] += lib.einsum('a,a,IJ->IJ', L_a, R_a, np.identity(nocc_a), optimize=True)
-    rdm1_a[:nocc_a,:nocc_a] += lib.einsum('a,a,IJ->IJ', L_b, R_b, np.identity(nocc_a), optimize=True)
+    rdm1_a[occ_list_a,occ_list_a] += lib.einsum('a,a->', L_a, R_a, optimize=True)
+    rdm1_a[occ_list_a,occ_list_a] += lib.einsum('a,a->', L_b, R_b, optimize=True)
 
     rdm1_a[nocc_a:,nocc_a:] += lib.einsum('A,B->AB', L_a, R_a, optimize=True)
 
@@ -3050,10 +3053,10 @@ def make_rdm1_eigenvectors(adc, L, R):
     # class 101
     rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('Jab,Iab->IJ', L_aaa_u, R_aaa_u, optimize=True)
     rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('Jab,Iab->IJ', L_aba, R_aba, optimize=True)
-    rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('iab,iab,IJ->IJ', L_aaa_u, R_aaa_u, np.identity(nocc_a), optimize=True)
-    rdm1_a[:nocc_a,:nocc_a] += lib.einsum('iab,iab,IJ->IJ', L_aba, R_aba, np.identity(nocc_a), optimize=True)
-    rdm1_a[:nocc_a,:nocc_a] += lib.einsum('iab,iab,IJ->IJ', L_bab, R_bab, np.identity(nocc_a), optimize=True)
-    rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('iab,iab,IJ->IJ', L_bbb_u, R_bbb_u, np.identity(nocc_a), optimize=True)
+    rdm1_a[occ_list_a,occ_list_a] += 1/2 * lib.einsum('iab,iab->', L_aaa_u, R_aaa_u, optimize=True)
+    rdm1_a[occ_list_a,occ_list_a] += lib.einsum('iab,iab->', L_aba, R_aba, optimize=True)
+    rdm1_a[occ_list_a,occ_list_a] += lib.einsum('iab,iab->', L_bab, R_bab, optimize=True)
+    rdm1_a[occ_list_a,occ_list_a] += 1/2 * lib.einsum('iab,iab->', L_bbb_u, R_bbb_u, optimize=True)
 
     rdm1_a[nocc_a:,nocc_a:] += lib.einsum('iAa,iBa->AB', L_aaa_u, R_aaa_u, optimize=True)
     rdm1_a[nocc_a:,nocc_a:] += lib.einsum('iaA,iaB->AB', L_aba, R_aba, optimize=True)
@@ -3659,8 +3662,8 @@ def make_rdm1_eigenvectors(adc, L, R):
         rdm1_a[nocc_a:,nocc_a:] -= 1/2 * lib.einsum('iab,b,jA,jiBa->AB', L_bbb_u, R_b, t1_1_a, t2_1_ab, optimize=True)
 
     # class 000
-    rdm1_b[:nocc_b,:nocc_b] += lib.einsum('a,a,IJ->IJ', L_a, R_a, np.identity(nocc_b), optimize=True)
-    rdm1_b[:nocc_b,:nocc_b] += lib.einsum('a,a,IJ->IJ', L_b, R_b, np.identity(nocc_b), optimize=True)
+    rdm1_b[occ_list_b,occ_list_b] += lib.einsum('a,a->', L_a, R_a, optimize=True)
+    rdm1_b[occ_list_b,occ_list_b] += lib.einsum('a,a->', L_b, R_b, optimize=True)
 
     rdm1_b[nocc_b:,nocc_b:] += lib.einsum('A,B->AB', L_b, R_b, optimize=True)
 
@@ -3737,10 +3740,10 @@ def make_rdm1_eigenvectors(adc, L, R):
     # class 101
     rdm1_b[:nocc_b,:nocc_b] -= lib.einsum('Jab,Iab->IJ', L_bab, R_bab, optimize=True)
     rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('Jab,Iab->IJ', L_bbb_u, R_bbb_u, optimize=True)
-    rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('iab,iab,IJ->IJ', L_aaa_u, R_aaa_u, np.identity(nocc_b), optimize=True)
-    rdm1_b[:nocc_b,:nocc_b] += lib.einsum('iab,iab,IJ->IJ', L_aba, R_aba, np.identity(nocc_b), optimize=True)
-    rdm1_b[:nocc_b,:nocc_b] += lib.einsum('iab,iab,IJ->IJ', L_bab, R_bab, np.identity(nocc_b), optimize=True)
-    rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('iab,iab,IJ->IJ', L_bbb_u, R_bbb_u, np.identity(nocc_b), optimize=True)
+    rdm1_b[occ_list_b,occ_list_b] += 1/2 * lib.einsum('iab,iab->', L_aaa_u, R_aaa_u, optimize=True)
+    rdm1_b[occ_list_b,occ_list_b] += lib.einsum('iab,iab->', L_aba, R_aba, optimize=True)
+    rdm1_b[occ_list_b,occ_list_b] += lib.einsum('iab,iab->', L_bab, R_bab, optimize=True)
+    rdm1_b[occ_list_b,occ_list_b] += 1/2 * lib.einsum('iab,iab->', L_bbb_u, R_bbb_u, optimize=True)
 
     rdm1_b[nocc_b:,nocc_b:] += lib.einsum('iAa,iBa->AB', L_aba, R_aba, optimize=True)
     rdm1_b[nocc_b:,nocc_b:] += lib.einsum('iaA,iaB->AB', L_bab, R_bab, optimize=True)
