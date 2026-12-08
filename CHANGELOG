@@ -302,7 +302,7 @@ PySCF 2.10.0 (2025-07-15)
   - Analytical hessian for vv10 functional
   - vv10 response contributions in TDDFT
   - vv10 functionals for GKS
-  - Spin-seperated 4-particle density matrix for FCI
+  - Spin-seperated 4-particle density matrix for FCI (#2826)
   - TDDFT with C-PCM/IEF-PCM solvents and the corresponding TDDFT analytic gradients
   - DFT+U for molecules and a linear-response method for determining U
   - Add multigrid_numint method to setup the multigrid algorithm in DFT instances.
