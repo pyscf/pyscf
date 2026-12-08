@@ -49,6 +49,13 @@ def transition_dipole(dm_a, dm_b):
     dm_ao_b = np.einsum('pi,ij,qj->pq', mf.mo_coeff[1], dm_b, mf.mo_coeff[1].conj())
     return np.einsum('xpq,pq->x', r_int, dm_ao_a + dm_ao_b)
 
+def transition_momentum(dm_a, dm_b):
+    # electronic transition momentum in the AO basis, velocity counterpart of the dipole
+    p_int = mol.intor('int1e_ipovlp', comp=3)
+    dm_ao_a = np.einsum('pi,ij,qj->pq', mf.mo_coeff[0], dm_a, mf.mo_coeff[0].conj())
+    dm_ao_b = np.einsum('pi,ij,qj->pq', mf.mo_coeff[1], dm_b, mf.mo_coeff[1].conj())
+    return np.einsum('xpq,pq->x', p_int, dm_ao_a + dm_ao_b)
+
 class KnownValues(unittest.TestCase):
 
     def check(self, method_type, module, ncvs, method):
@@ -58,7 +65,10 @@ class KnownValues(unittest.TestCase):
         myadc.approx_trans_moments = False
         _, U, _, _ = myadc.kernel(nroots=3)
         dm_a, dm_b = myadc.make_rdm1()
-        strength = 0.0
+        for i in range(3):
+            pivot = np.argmax(np.abs(U[:, i]))
+            U[:, i] *= np.sign(U[pivot, i])
+        strength = interference = 0.0
         for i in range(3):
             gii = module.make_rdm1_eigenvectors(myadc, U[:, i], U[:, i])
             np.testing.assert_allclose(gii[0], dm_a[i], atol=1e-10)
@@ -72,44 +82,65 @@ class KnownValues(unittest.TestCase):
                 np.testing.assert_allclose(mu, transition_dipole(*gji), atol=1e-12)
                 self.assertAlmostEqual(np.trace(gij[0]) + np.trace(gij[1]), 0, 10)
                 strength += np.dot(mu, mu)
-        return strength
+                interference += np.dot(mu, transition_momentum(*gij))
+        return strength, interference
 
     def test_ee_adc2(self):
-        self.assertAlmostEqual(self.check('ee', uadc_ee, None, 'adc(2)'), 0.166769126, 6)
+        strength, interference = self.check('ee', uadc_ee, None, 'adc(2)')
+        self.assertAlmostEqual(strength, 0.166769126, 6)
+        self.assertAlmostEqual(interference, -0.041937894240, 6)
 
     def test_ee_adc2x(self):
-        self.assertAlmostEqual(self.check('ee', uadc_ee, None, 'adc(2)-x'), 0.067230669, 6)
+        strength, interference = self.check('ee', uadc_ee, None, 'adc(2)-x')
+        self.assertAlmostEqual(strength, 0.067230669, 6)
+        self.assertAlmostEqual(interference, -0.015973070639, 6)
 
     def test_ee_adc3(self):
-        self.assertAlmostEqual(self.check('ee', uadc_ee, None, 'adc(3)'), 0.021375957, 6)
+        strength, interference = self.check('ee', uadc_ee, None, 'adc(3)')
+        self.assertAlmostEqual(strength, 0.021375957, 6)
+        self.assertAlmostEqual(interference, -0.004410479161, 6)
 
     def test_ip_adc2(self):
-        self.assertAlmostEqual(self.check('ip', uadc_ip, None, 'adc(2)'), 0.024196401, 6)
+        strength, interference = self.check('ip', uadc_ip, None, 'adc(2)')
+        self.assertAlmostEqual(strength, 0.024196401, 6)
+        self.assertAlmostEqual(interference, -0.005881919375, 6)
 
     def test_ip_adc2x(self):
-        self.assertAlmostEqual(self.check('ip', uadc_ip, None, 'adc(2)-x'), 0.004797894, 6)
+        strength, interference = self.check('ip', uadc_ip, None, 'adc(2)-x')
+        self.assertAlmostEqual(strength, 0.004797894, 6)
+        self.assertAlmostEqual(interference, -0.000237649388, 6)
 
     def test_ip_adc3(self):
-        self.assertAlmostEqual(self.check('ip', uadc_ip, None, 'adc(3)'), 0.004335522, 6)
+        strength, interference = self.check('ip', uadc_ip, None, 'adc(3)')
+        self.assertAlmostEqual(strength, 0.004335522, 6)
+        self.assertAlmostEqual(interference, -0.000187070940, 6)
 
     def test_ea_adc2(self):
-        self.assertAlmostEqual(self.check('ea', uadc_ea, None, 'adc(2)'), 0.397057599, 6)
+        strength, interference = self.check('ea', uadc_ea, None, 'adc(2)')
+        self.assertAlmostEqual(strength, 0.397057599, 6)
+        self.assertAlmostEqual(interference, -0.045883521121, 6)
 
     def test_ea_adc2x(self):
-        self.assertAlmostEqual(self.check('ea', uadc_ea, None, 'adc(2)-x'), 0.208462441, 6)
+        strength, interference = self.check('ea', uadc_ea, None, 'adc(2)-x')
+        self.assertAlmostEqual(strength, 0.208462441, 6)
+        self.assertAlmostEqual(interference, -0.028948824944, 6)
 
     def test_ea_adc3(self):
-        self.assertAlmostEqual(self.check('ea', uadc_ea, None, 'adc(3)'), 0.320227915, 6)
+        strength, interference = self.check('ea', uadc_ea, None, 'adc(3)')
+        self.assertAlmostEqual(strength, 0.320227915, 6)
+        self.assertAlmostEqual(interference, -0.034877243212, 6)
 
     def test_ip_cvs_adc2(self):
-        self.assertAlmostEqual(self.check('ip', uadc_ip_cvs, 1, 'adc(2)'), 0.006114590, 6)
+        strength, interference = self.check('ip', uadc_ip_cvs, 1, 'adc(2)')
+        self.assertAlmostEqual(strength, 0.006114590, 6)
+        self.assertAlmostEqual(interference, -0.003170523634, 6)
 
     def test_ip_cvs_adc2x(self):
-        self.assertAlmostEqual(self.check('ip', uadc_ip_cvs, 1, 'adc(2)-x'), 0.000827629, 6)
+        strength, interference = self.check('ip', uadc_ip_cvs, 1, 'adc(2)-x')
+        self.assertAlmostEqual(strength, 0.000827629, 6)
+        self.assertAlmostEqual(interference, -0.000153655921, 6)
 
     def test_ip_cvs_adc3(self):
-        self.assertAlmostEqual(self.check('ip', uadc_ip_cvs, 1, 'adc(3)'), 0.001577803, 6)
-
-
-if __name__ == '__main__':
-    unittest.main()
+        strength, interference = self.check('ip', uadc_ip_cvs, 1, 'adc(3)')
+        self.assertAlmostEqual(strength, 0.001577803, 6)
+        self.assertAlmostEqual(interference, -0.000188086937, 6)
