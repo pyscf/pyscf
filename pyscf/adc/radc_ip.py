@@ -758,10 +758,11 @@ def make_rdm1_eigenvectors(adc, L, R):
     R1 = R[s1:f1]
     R2 = R[s2:f2].reshape(nvir, nocc, nocc)
     einsum_type = True
+    occ_list = range(nocc)
 ############# block- ij
     ### 000 ###
-    rdm1[:nocc, :nocc] =- einsum('J,I->IJ', L1, R1, optimize = einsum_type)
-    rdm1[:nocc, :nocc] += 2 * einsum('i,i,IJ->IJ', L1, R1, np.identity(ncore), optimize = einsum_type)
+    rdm1[:nocc, :nocc] -= einsum('J,I->IJ', L1, R1, optimize = einsum_type)
+    rdm1[occ_list, occ_list] += 2 * einsum('i,i->', L1, R1, optimize = einsum_type)
     ### 020 ###
     rdm1[:nocc, :nocc] += einsum('J,i,ijab,Ijab->IJ', L1, R1, t1_ccee, t1_ccee, optimize = einsum_type)
     rdm1[:nocc, :nocc] -= 1/2 * einsum('J,i,ijab,Ijba->IJ', L1, R1, t1_ccee, t1_ccee, optimize = einsum_type)
@@ -776,12 +777,12 @@ def make_rdm1_eigenvectors(adc, L, R):
     rdm1[:nocc, :nocc] += einsum('aJi,aiI->IJ', L2, R2, optimize = einsum_type)
     rdm1[:nocc, :nocc] += einsum('aiJ,aIi->IJ', L2, R2, optimize = einsum_type)
     rdm1[:nocc, :nocc] -= 2 * einsum('aiJ,aiI->IJ', L2, R2, optimize = einsum_type)
-    rdm1[:nocc, :nocc] += 4 * einsum('aij,aij,IJ->IJ', L2, R2, np.identity(ncore), optimize = einsum_type)
-    rdm1[:nocc, :nocc] -= 2 * einsum('aij,aji,IJ->IJ', L2, R2, np.identity(ncore), optimize = einsum_type)
+    rdm1[occ_list, occ_list] += 4 * einsum('aij,aij->', L2, R2, optimize = einsum_type)
+    rdm1[occ_list, occ_list] -= 2 * einsum('aij,aji->', L2, R2, optimize = einsum_type)
 
 ############# block- ab
     ### 020 ###
-    rdm1[nocc:, nocc:] = 4 * einsum('i,i,jkAa,jkBa->AB', L1, R1, t1_ccee, t1_ccee, optimize = einsum_type)
+    rdm1[nocc:, nocc:] += 4 * einsum('i,i,jkAa,jkBa->AB', L1, R1, t1_ccee, t1_ccee, optimize = einsum_type)
     rdm1[nocc:, nocc:] -= 2 * einsum('i,i,jkAa,kjBa->AB', L1, R1, t1_ccee, t1_ccee, optimize = einsum_type)
     rdm1[nocc:, nocc:] -= 2 * einsum('i,j,ikBa,jkAa->AB', L1, R1, t1_ccee, t1_ccee, optimize = einsum_type)
     rdm1[nocc:, nocc:] += einsum('i,j,ikBa,kjAa->AB', L1, R1, t1_ccee, t1_ccee, optimize = einsum_type)
@@ -793,8 +794,9 @@ def make_rdm1_eigenvectors(adc, L, R):
 
 ############# block- ia
     ### 020 ###
-    rdm1[:nocc, nocc:] =- einsum('i,I,iA->IA', L1, R1, t2_ce, optimize = einsum_type)
-    rdm1[:nocc, nocc:] += 2 * einsum('i,i,IA->IA', L1, R1, t2_ce, optimize = einsum_type)
+    if (adc.approx_trans_moments is False or adc.method == "adc(3)"):
+        rdm1[:nocc, nocc:] -= einsum('i,I,iA->IA', L1, R1, t2_ce, optimize = einsum_type)
+        rdm1[:nocc, nocc:] += 2 * einsum('i,i,IA->IA', L1, R1, t2_ce, optimize = einsum_type)
     ### 100 & 001 ###
     rdm1[:nocc, nocc:] += 2 * einsum('i,AIi->IA', L1, R2, optimize = einsum_type)
     rdm1[:nocc, nocc:] -= einsum('i,AiI->IA', L1, R2, optimize = einsum_type)
@@ -808,8 +810,9 @@ def make_rdm1_eigenvectors(adc, L, R):
 
 ############# block- ai
     ### 020 ###
-    rdm1[nocc:, :nocc] =- einsum('I,i,iA->AI', L1, R1, t2_ce, optimize = einsum_type)
-    rdm1[nocc:, :nocc] += 2 * einsum('i,i,IA->AI', L1, R1, t2_ce, optimize = einsum_type)
+    if (adc.approx_trans_moments is False or adc.method == "adc(3)"):
+        rdm1[nocc:, :nocc] -= einsum('I,i,iA->AI', L1, R1, t2_ce, optimize = einsum_type)
+        rdm1[nocc:, :nocc] += 2 * einsum('i,i,IA->AI', L1, R1, t2_ce, optimize = einsum_type)
     ### 100 & 001 ###
     rdm1[nocc:, :nocc] += 2 * einsum('AIi,i->AI', L2, R1, optimize = einsum_type)
     rdm1[nocc:, :nocc] -= einsum('AiI,i->AI', L2, R1, optimize = einsum_type)
@@ -838,10 +841,10 @@ def make_rdm1_eigenvectors(adc, L, R):
         rdm1[:nocc, :nocc] -= 1/2 * einsum('i,I,Jjab,ijba->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
         rdm1[:nocc, :nocc] += einsum('i,I,ijab,Jjab->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
         rdm1[:nocc, :nocc] -= 1/2 * einsum('i,I,ijab,Jjba->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
-        rdm1[:nocc, :nocc] -= 4 * einsum('i,i,Ijab,Jjab->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
-        rdm1[:nocc, :nocc] += 2 * einsum('i,i,Ijab,Jjba->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
-        rdm1[:nocc, :nocc] -= 4 * einsum('i,i,Jjab,Ijab->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
-        rdm1[:nocc, :nocc] += 2 * einsum('i,i,Jjab,Ijba->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
+        temp = np.zeros((nocc, nocc))
+        temp -= 4 * einsum('i,i,Ijab,Jjab->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
+        temp += 2 * einsum('i,i,Ijab,Jjba->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
+        rdm1[:nocc, :nocc] += temp + temp.T
         rdm1[:nocc, :nocc] += 2 * einsum('i,j,Iiab,Jjab->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
         rdm1[:nocc, :nocc] -= einsum('i,j,Iiab,Jjba->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
         rdm1[:nocc, :nocc] += 2 * einsum('i,j,Jjab,Iiab->IJ', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
@@ -854,10 +857,10 @@ def make_rdm1_eigenvectors(adc, L, R):
 
 ############# block- ab
         ### 030 ###
-        rdm1[nocc:, nocc:] += 4 * einsum('i,i,jkAa,jkBa->AB', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
-        rdm1[nocc:, nocc:] -= 2 * einsum('i,i,jkAa,kjBa->AB', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
-        rdm1[nocc:, nocc:] += 4 * einsum('i,i,jkBa,jkAa->AB', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
-        rdm1[nocc:, nocc:] -= 2 * einsum('i,i,jkBa,kjAa->AB', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
+        temp = np.zeros((nvir, nvir))
+        temp += 4 * einsum('i,i,jkAa,jkBa->AB', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
+        temp -= 2 * einsum('i,i,jkAa,kjBa->AB', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
+        rdm1[nocc:, nocc:] += temp + temp.T
         rdm1[nocc:, nocc:] -= 2 * einsum('i,j,ikBa,jkAa->AB', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
         rdm1[nocc:, nocc:] += einsum('i,j,ikBa,kjAa->AB', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
         rdm1[nocc:, nocc:] -= 2 * einsum('i,j,jkAa,ikBa->AB', L1, R1, t1_ccee, t2_ccee, optimize = einsum_type)
@@ -874,8 +877,9 @@ def make_rdm1_eigenvectors(adc, L, R):
 
 ############# block- ia
         ### 030 ###
-        rdm1[:nocc, nocc:] -= einsum('i,I,iA->IA', L1, R1, t3_ce, optimize = einsum_type)
-        rdm1[:nocc, nocc:] += 2 * einsum('i,i,IA->IA', L1, R1, t3_ce, optimize = einsum_type)
+        if adc.approx_trans_moments is False:
+            rdm1[:nocc, nocc:] -= einsum('i,I,iA->IA', L1, R1, t3_ce, optimize = einsum_type)
+            rdm1[:nocc, nocc:] += 2 * einsum('i,i,IA->IA', L1, R1, t3_ce, optimize = einsum_type)
         rdm1[:nocc, nocc:] -= einsum('i,I,ijAa,ja->IA', L1, R1, t1_ccee, t2_ce, optimize = einsum_type)
         rdm1[:nocc, nocc:] += 1/2 * einsum('i,I,jiAa,ja->IA', L1, R1, t1_ccee, t2_ce, optimize = einsum_type)
         rdm1[:nocc, nocc:] += 2 * einsum('i,i,IjAa,ja->IA', L1, R1, t1_ccee, t2_ce, optimize = einsum_type)
@@ -922,8 +926,9 @@ def make_rdm1_eigenvectors(adc, L, R):
 
 ############# block- ai
         ### 030 ###
-        rdm1[nocc:, :nocc] -= einsum('I,i,iA->AI', L1, R1, t3_ce, optimize = einsum_type)
-        rdm1[nocc:, :nocc] += 2 * einsum('i,i,IA->AI', L1, R1, t3_ce, optimize = einsum_type)
+        if adc.approx_trans_moments is False:
+            rdm1[nocc:, :nocc] -= einsum('I,i,iA->AI', L1, R1, t3_ce, optimize = einsum_type)
+            rdm1[nocc:, :nocc] += 2 * einsum('i,i,IA->AI', L1, R1, t3_ce, optimize = einsum_type)
         rdm1[nocc:, :nocc] -= einsum('I,i,ijAa,ja->AI', L1, R1, t1_ccee, t2_ce, optimize = einsum_type)
         rdm1[nocc:, :nocc] += 1/2 * einsum('I,i,jiAa,ja->AI', L1, R1, t1_ccee, t2_ce, optimize = einsum_type)
         rdm1[nocc:, :nocc] += 2 * einsum('i,i,IjAa,ja->AI', L1, R1, t1_ccee, t2_ce, optimize = einsum_type)

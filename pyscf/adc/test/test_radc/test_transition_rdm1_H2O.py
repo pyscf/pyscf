@@ -68,7 +68,17 @@ class KnownValues(unittest.TestCase):
         myadc.method = method
         myadc.ncvs = ncvs
         myadc.approx_trans_moments = False
-        _, U, _, _ = myadc.kernel(nroots=3)
+        E, U, _, _ = myadc.kernel(nroots=3)
+        # Use a deterministic configuration-space basis for exactly degenerate states.
+        for i in range(2):
+            group = [i] + [j for j in range(i + 1, 3)
+                           if abs(E[i] - E[j]) < 1e-8]
+            if len(group) > 1:
+                V = U[:, group]
+                projector = V @ np.linalg.pinv(V)
+                cols = np.argsort(np.diag(projector))[-len(group):]
+                U[:, group], _ = np.linalg.qr(projector[:, cols])
+        myadc.U = U
         dm = myadc.make_rdm1()
         for i in range(3):
             pivot = np.argmax(np.abs(U[:, i]))
@@ -136,8 +146,8 @@ class KnownValues(unittest.TestCase):
 
     def test_cvs_adc2(self):
         strength, interference = self.check('ip', radc_ip_cvs, 'adc(2)', None, 1)
-        self.assertAlmostEqual(strength, 0.241580530, 6)
-        self.assertAlmostEqual(interference, -0.024257252800, 6)
+        self.assertAlmostEqual(strength, 1.923825743, 9)
+        self.assertAlmostEqual(interference, -0.030100758, 9)
 
     def test_cvs_adc2x(self):
         strength, interference = self.check('ip', radc_ip_cvs, 'adc(2)-x', None, 1)
