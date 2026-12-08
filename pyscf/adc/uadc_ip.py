@@ -2473,7 +2473,7 @@ def make_rdm1_eigenvectors(adc, L, R):
     rdm1_b[occ_list_b,occ_list_b] += lib.einsum('i,i->', L_b, R_b, optimize=True)
 
     # class 010
-    if t1_1_a is not None:
+    if isinstance(adc._scf, scf.rohf.ROHF):
         rdm1_a[:nocc_a,nocc_a:] -= lib.einsum('i,I,iA->IA', L_a, R_a, t1_1_a, optimize=True)
         rdm1_a[:nocc_a,nocc_a:] += lib.einsum('i,i,IA->IA', L_a, R_a, t1_1_a, optimize=True)
         rdm1_a[:nocc_a,nocc_a:] += lib.einsum('i,i,IA->IA', L_b, R_b, t1_1_a, optimize=True)
@@ -2489,7 +2489,7 @@ def make_rdm1_eigenvectors(adc, L, R):
         rdm1_b[nocc_b:,:nocc_b] += lib.einsum('i,i,IA->AI', L_b, R_b, t1_1_b, optimize=True)
 
     # class 020
-    if t1_1_a is not None:
+    if isinstance(adc._scf, scf.rohf.ROHF):
         rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_a, R_a, t1_1_a, t1_1_a, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,I,ia,Ja->IJ', L_a, R_a, t1_1_a, t1_1_a, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_a, t1_1_a, optimize=True)
@@ -2624,7 +2624,7 @@ def make_rdm1_eigenvectors(adc, L, R):
     rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('Aij,Bij->AB', L_bbb_u, R_bbb_u, optimize=True)
 
     # class 110
-        if t1_1_a is not None:
+    if isinstance(adc._scf, scf.rohf.ROHF):
         rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,aIi,Ja->IJ', L_a, R_aaa_u, t1_1_a, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('aJi,i,Ia->IJ', L_aaa_u, R_a, t1_1_a, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('aJi,i,Ia->IJ', L_aba, R_b, t1_1_a, optimize=True)
@@ -2671,7 +2671,7 @@ def make_rdm1_eigenvectors(adc, L, R):
 
     if adc.method in ("adc(2)-x", "adc(3)"):
         # class 111
-        if t1_1_a is not None:
+        if isinstance(adc._scf, scf.rohf.ROHF):
             rdm1_a[:nocc_a,nocc_a:] -= 1/2 * lib.einsum('aij,Aij,Ia->IA', L_aaa_u, R_aaa_u, t1_1_a, optimize=True)
             rdm1_a[:nocc_a,nocc_a:] += lib.einsum('aij,aIi,jA->IA', L_aaa_u, R_aaa_u, t1_1_a, optimize=True)
             rdm1_a[:nocc_a,nocc_a:] += 1/2 * lib.einsum('aij,aij,IA->IA', L_aaa_u, R_aaa_u, t1_1_a, optimize=True)
@@ -2712,15 +2712,11 @@ def make_rdm1_eigenvectors(adc, L, R):
 
     if adc.method == "adc(3)":
         # class 030
-        if t1_1_a is not None:
+        if isinstance(adc._scf, scf.rohf.ROHF):
             rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('J,i,Ia,ia->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,I,Ja,ia->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,I,ia,Ja->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,i,Ja,Ia->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_a, t1_2_a, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,i,Ja,Ia->IJ', L_b, R_b, t1_1_a, t1_2_a, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] += 1/6 * lib.einsum('J,i,Ia,jb,ijab->IJ', L_a, R_a, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] += 1/3 * lib.einsum('J,i,ia,jb,Ijab->IJ', L_a, R_a, t1_1_a, t1_1_b,
@@ -2728,10 +2724,6 @@ def make_rdm1_eigenvectors(adc, L, R):
             rdm1_a[:nocc_a,:nocc_a] += 1/6 * lib.einsum('i,I,Ja,jb,ijab->IJ', L_a, R_a, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] += 1/3 * lib.einsum('i,I,ia,jb,Jjab->IJ', L_a, R_a, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,i,Ia,jb,Jjab->IJ', L_a, R_a, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,i,Ja,jb,Ijab->IJ', L_a, R_a, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] += 1/3 * lib.einsum('J,i,Ijab,ia,jb->IJ', L_a, R_a, t2_1_a, t1_1_a,
                     t1_1_a, optimize=True)
@@ -2741,46 +2733,22 @@ def make_rdm1_eigenvectors(adc, L, R):
                     t1_1_a, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] -= 1/6 * lib.einsum('i,I,ijab,ja,Jb->IJ', L_a, R_a, t2_1_a, t1_1_a,
                     t1_1_a, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_a, R_a, t2_1_a, t1_1_a,
-                    t1_1_a, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,i,Jjab,ja,Ib->IJ', L_a, R_a, t2_1_a, t1_1_a,
-                    t1_1_a, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,j,Iiab,ja,Jb->IJ', L_a, R_a, t2_1_a, t1_1_a,
                     t1_1_a, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,j,Jjab,ia,Ib->IJ', L_a, R_a, t2_1_a, t1_1_a,
                     t1_1_a, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,i,Ia,jb,Jjab->IJ', L_b, R_b, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,i,Ja,jb,Ijab->IJ', L_b, R_b, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,j,Ia,ib,Jjab->IJ', L_b, R_b, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,j,Ja,jb,Iiab->IJ', L_b, R_b, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_b, R_b, t2_1_a, t1_1_a,
-                    t1_1_a, optimize=True)
-            rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,i,Jjab,ja,Ib->IJ', L_b, R_b, t2_1_a, t1_1_a,
-                    t1_1_a, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_b, t1_2_b, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] -= lib.einsum('i,i,Ja,Ia->IJ', L_a, R_a, t1_1_b, t1_2_b, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('J,i,Ia,ia->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,I,Ja,ia->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,I,ia,Ja->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] -= lib.einsum('i,i,Ja,Ia->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('i,i,ja,Ib,jJab->IJ', L_a, R_a, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('i,i,ja,Jb,jIab->IJ', L_a, R_a, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,j,ia,Ib,jJab->IJ', L_a, R_a, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,j,ja,Jb,iIab->IJ', L_a, R_a, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_a, R_a, t2_1_b, t1_1_b,
-                    t1_1_b, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,i,Jjab,ja,Ib->IJ', L_a, R_a, t2_1_b, t1_1_b,
-                    t1_1_b, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/6 * lib.einsum('J,i,ja,Ib,jiab->IJ', L_b, R_b, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/3 * lib.einsum('J,i,ja,ib,jIab->IJ', L_b, R_b, t1_1_a, t1_1_b,
@@ -2789,10 +2757,6 @@ def make_rdm1_eigenvectors(adc, L, R):
                     t2_1_ab, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/3 * lib.einsum('i,I,ja,ib,jJab->IJ', L_b, R_b, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('i,i,ja,Ib,jJab->IJ', L_b, R_b, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('i,i,ja,Jb,jIab->IJ', L_b, R_b, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] += 1/3 * lib.einsum('J,i,Ijab,ia,jb->IJ', L_b, R_b, t2_1_b, t1_1_b,
                     t1_1_b, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] -= 1/6 * lib.einsum('J,i,ijab,ja,Ib->IJ', L_b, R_b, t2_1_b, t1_1_b,
@@ -2800,10 +2764,6 @@ def make_rdm1_eigenvectors(adc, L, R):
             rdm1_b[:nocc_b,:nocc_b] += 1/3 * lib.einsum('i,I,Jjab,ia,jb->IJ', L_b, R_b, t2_1_b, t1_1_b,
                     t1_1_b, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] -= 1/6 * lib.einsum('i,I,ijab,ja,Jb->IJ', L_b, R_b, t2_1_b, t1_1_b,
-                    t1_1_b, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_b, R_b, t2_1_b, t1_1_b,
-                    t1_1_b, optimize=True)
-            rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,i,Jjab,ja,Ib->IJ', L_b, R_b, t2_1_b, t1_1_b,
                     t1_1_b, optimize=True)
             rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('i,j,Iiab,ja,Jb->IJ', L_b, R_b, t2_1_b, t1_1_b,
                     t1_1_b, optimize=True)
@@ -3188,24 +3148,12 @@ def make_rdm1_eigenvectors(adc, L, R):
             rdm1_b[nocc_b:,:nocc_b] += 1/6 * lib.einsum('i,j,ka,ikab,IjAb->AI', L_b, R_b, t1_1_b, t2_1_b,
                     t2_1_b, optimize=True)
 
-            rdm1_a[nocc_a:,nocc_a:] += lib.einsum('i,i,jA,jB->AB', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += lib.einsum('i,i,jB,jA->AB', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
             rdm1_a[nocc_a:,nocc_a:] -= lib.einsum('i,j,iB,jA->AB', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
             rdm1_a[nocc_a:,nocc_a:] -= lib.einsum('i,j,jA,iB->AB', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += lib.einsum('i,i,jA,jB->AB', L_b, R_b, t1_1_a, t1_2_a, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += lib.einsum('i,i,jB,jA->AB', L_b, R_b, t1_1_a, t1_2_a, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jA,ka,jkBa->AB', L_a, R_a, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jB,ka,jkAa->AB', L_a, R_a, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
             rdm1_a[nocc_a:,nocc_a:] -= 1/2 * lib.einsum('i,j,iB,ka,jkAa->AB', L_a, R_a, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_a[nocc_a:,nocc_a:] -= 1/2 * lib.einsum('i,j,jA,ka,ikBa->AB', L_a, R_a, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_a, R_a, t2_1_a, t1_1_a,
-                    t1_1_a, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jkBa,jA,ka->AB', L_a, R_a, t2_1_a, t1_1_a,
-                    t1_1_a, optimize=True)
             rdm1_a[nocc_a:,nocc_a:] -= 1/2 * lib.einsum('i,j,ikBa,jA,ka->AB', L_a, R_a, t2_1_a, t1_1_a,
                     t1_1_a, optimize=True)
             rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,j,ikBa,ja,kA->AB', L_a, R_a, t2_1_a, t1_1_a,
@@ -3214,48 +3162,20 @@ def make_rdm1_eigenvectors(adc, L, R):
                     t1_1_a, optimize=True)
             rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,j,jkAa,ia,kB->AB', L_a, R_a, t2_1_a, t1_1_a,
                     t1_1_a, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jA,ka,jkBa->AB', L_b, R_b, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jB,ka,jkAa->AB', L_b, R_b, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
             rdm1_a[nocc_a:,nocc_a:] -= 1/2 * lib.einsum('i,j,kA,ja,kiBa->AB', L_b, R_b, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_a[nocc_a:,nocc_a:] -= 1/2 * lib.einsum('i,j,kB,ia,kjAa->AB', L_b, R_b, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_b, R_b, t2_1_a, t1_1_a,
-                    t1_1_a, optimize=True)
-            rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jkBa,jA,ka->AB', L_b, R_b, t2_1_a, t1_1_a,
-                    t1_1_a, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += lib.einsum('i,i,jA,jB->AB', L_a, R_a, t1_1_b, t1_2_b, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += lib.einsum('i,i,jB,jA->AB', L_a, R_a, t1_1_b, t1_2_b, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += lib.einsum('i,i,jA,jB->AB', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += lib.einsum('i,i,jB,jA->AB', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
             rdm1_b[nocc_b:,nocc_b:] -= lib.einsum('i,j,iB,jA->AB', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
             rdm1_b[nocc_b:,nocc_b:] -= lib.einsum('i,j,jA,iB->AB', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,ja,kA,jkaB->AB', L_a, R_a, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,ja,kB,jkaA->AB', L_a, R_a, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
             rdm1_b[nocc_b:,nocc_b:] -= 1/2 * lib.einsum('i,j,ia,kB,jkaA->AB', L_a, R_a, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_b[nocc_b:,nocc_b:] -= 1/2 * lib.einsum('i,j,ja,kA,ikaB->AB', L_a, R_a, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_a, R_a, t2_1_b, t1_1_b,
-                    t1_1_b, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,jkBa,jA,ka->AB', L_a, R_a, t2_1_b, t1_1_b,
-                    t1_1_b, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,ja,kA,jkaB->AB', L_b, R_b, t1_1_a, t1_1_b,
-                    t2_1_ab, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,ja,kB,jkaA->AB', L_b, R_b, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_b[nocc_b:,nocc_b:] -= 1/2 * lib.einsum('i,j,ka,iB,kjaA->AB', L_b, R_b, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
             rdm1_b[nocc_b:,nocc_b:] -= 1/2 * lib.einsum('i,j,ka,jA,kiaB->AB', L_b, R_b, t1_1_a, t1_1_b,
                     t2_1_ab, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_b, R_b, t2_1_b, t1_1_b,
-                    t1_1_b, optimize=True)
-            rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,jkBa,jA,ka->AB', L_b, R_b, t2_1_b, t1_1_b,
-                    t1_1_b, optimize=True)
             rdm1_b[nocc_b:,nocc_b:] -= 1/2 * lib.einsum('i,j,ikBa,jA,ka->AB', L_b, R_b, t2_1_b, t1_1_b,
                     t1_1_b, optimize=True)
             rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,j,ikBa,ja,kA->AB', L_b, R_b, t2_1_b, t1_1_b,
@@ -3269,40 +3189,50 @@ def make_rdm1_eigenvectors(adc, L, R):
         rdm1_a[:nocc_a,:nocc_a] += 1/4 * lib.einsum('J,i,ijab,Ijab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += 1/4 * lib.einsum('i,I,Jjab,ijab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += 1/4 * lib.einsum('i,I,ijab,Jjab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
-        rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
-        rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,i,Jjab,Ijab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
+        temp = np.zeros((nocc_a, nocc_a))
+        if isinstance(adc._scf, scf.rohf.ROHF):
+            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize = True)
+            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_a, t1_2_a, optimize = True)
+            temp -= 1/2 * lib.einsum('i,i,Ia,jb,Jjab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_a, R_a, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+            temp -= 1/2 * lib.einsum('i,i,Ia,jb,Jjab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_b, R_b, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+        temp -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize = True)
+        temp -= lib.einsum('i,i,Ijab,Jjab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize = True)
+        temp -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_b, R_b, t2_1_a, t2_2_a, optimize = True)
+        temp -= lib.einsum('i,i,Ijab,Jjab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize = True)
+        rdm1_a[:nocc_a,:nocc_a] += temp + temp.T
         rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,j,Iiab,Jjab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,j,Jjab,Iiab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('J,i,Ijab,ijab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('J,i,ijab,Ijab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,I,Jjab,ijab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += 1/2 * lib.einsum('i,I,ijab,Jjab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,i,Ijab,Jjab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,i,Jjab,Ijab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_b, R_b, t2_1_a, t2_2_a, optimize=True)
-        rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,i,Jjab,Ijab->IJ', L_b, R_b, t2_1_a, t2_2_a, optimize=True)
-        rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,i,Ijab,Jjab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_a[:nocc_a,:nocc_a] -= lib.einsum('i,i,Jjab,Ijab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += lib.einsum('i,j,Iiab,Jjab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_a[:nocc_a,:nocc_a] += lib.einsum('i,j,Jjab,Iiab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[:nocc_b,:nocc_b] -= lib.einsum('i,i,jIab,jJab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[:nocc_b,:nocc_b] -= lib.einsum('i,i,jJab,jIab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
+        temp = np.zeros((nocc_b, nocc_b))
+        if isinstance(adc._scf, scf.rohf.ROHF):
+            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_b, t1_2_b, optimize = True)
+            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize = True)
+            temp -= 1/2 * lib.einsum('i,i,ja,Ib,jJab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_a, R_a, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+            temp -= 1/2 * lib.einsum('i,i,ja,Ib,jJab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_b, R_b, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+        temp -= lib.einsum('i,i,jIab,jJab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize = True)
+        temp -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_a, R_a, t2_1_b, t2_2_b, optimize = True)
+        temp -= lib.einsum('i,i,jIab,jJab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize = True)
+        temp -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize = True)
+        rdm1_b[:nocc_b,:nocc_b] += temp + temp.T
         rdm1_b[:nocc_b,:nocc_b] += lib.einsum('i,j,iIab,jJab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += lib.einsum('i,j,jJab,iIab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_a, R_a, t2_1_b, t2_2_b, optimize=True)
-        rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('i,i,Jjab,Ijab->IJ', L_a, R_a, t2_1_b, t2_2_b, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('J,i,jIab,jiab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('J,i,jiab,jIab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,I,jJab,jiab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,I,jiab,jJab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[:nocc_b,:nocc_b] -= lib.einsum('i,i,jIab,jJab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[:nocc_b,:nocc_b] -= lib.einsum('i,i,jJab,jIab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/4 * lib.einsum('J,i,Ijab,ijab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/4 * lib.einsum('J,i,ijab,Ijab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/4 * lib.einsum('i,I,Jjab,ijab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/4 * lib.einsum('i,I,ijab,Jjab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
-        rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
-        rdm1_b[:nocc_b,:nocc_b] -= 1/2 * lib.einsum('i,i,Jjab,Ijab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,j,Iiab,Jjab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
         rdm1_b[:nocc_b,:nocc_b] += 1/2 * lib.einsum('i,j,Jjab,Iiab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
 
@@ -3340,32 +3270,42 @@ def make_rdm1_eigenvectors(adc, L, R):
         rdm1_b[nocc_b:,:nocc_b] += 1/2 * lib.einsum('i,i,ja,IjAa->AI', L_b, R_b, t1_2_b, t2_1_b, optimize=True)
         rdm1_b[nocc_b:,:nocc_b] -= 1/2 * lib.einsum('i,j,ia,IjAa->AI', L_b, R_b, t1_2_b, t2_1_b, optimize=True)
 
-        rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
-        rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jkBa,jkAa->AB', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
+        temp = np.zeros((nvir_a, nvir_a))
+        if isinstance(adc._scf, scf.rohf.ROHF):
+            temp += lib.einsum('i,i,jA,jB->AB', L_a, R_a, t1_1_a, t1_2_a, optimize = True)
+            temp += lib.einsum('i,i,jA,jB->AB', L_b, R_b, t1_1_a, t1_2_a, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jA,ka,jkBa->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_a, R_a, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jA,ka,jkBa->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_b, R_b, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+        temp += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_a, R_a, t2_1_a, t2_2_a, optimize = True)
+        temp += lib.einsum('i,i,jkAa,jkBa->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize = True)
+        temp += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_b, R_b, t2_1_a, t2_2_a, optimize = True)
+        temp += lib.einsum('i,i,jkAa,jkBa->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize = True)
+        rdm1_a[nocc_a:,nocc_a:] += temp + temp.T
         rdm1_a[nocc_a:,nocc_a:] -= lib.einsum('i,j,ikBa,jkAa->AB', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
         rdm1_a[nocc_a:,nocc_a:] -= lib.einsum('i,j,jkAa,ikBa->AB', L_a, R_a, t2_1_a, t2_2_a, optimize=True)
-        rdm1_a[nocc_a:,nocc_a:] += lib.einsum('i,i,jkAa,jkBa->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_a[nocc_a:,nocc_a:] += lib.einsum('i,i,jkBa,jkAa->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_a[nocc_a:,nocc_a:] -= lib.einsum('i,j,ikBa,jkAa->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_a[nocc_a:,nocc_a:] -= lib.einsum('i,j,jkAa,ikBa->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_b, R_b, t2_1_a, t2_2_a, optimize=True)
-        rdm1_a[nocc_a:,nocc_a:] += 1/2 * lib.einsum('i,i,jkBa,jkAa->AB', L_b, R_b, t2_1_a, t2_2_a, optimize=True)
-        rdm1_a[nocc_a:,nocc_a:] += lib.einsum('i,i,jkAa,jkBa->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_a[nocc_a:,nocc_a:] += lib.einsum('i,i,jkBa,jkAa->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_a[nocc_a:,nocc_a:] -= lib.einsum('i,j,kiBa,kjAa->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_a[nocc_a:,nocc_a:] -= lib.einsum('i,j,kjAa,kiBa->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[nocc_b:,nocc_b:] += lib.einsum('i,i,jkaA,jkaB->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[nocc_b:,nocc_b:] += lib.einsum('i,i,jkaB,jkaA->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
+        temp = np.zeros((nvir_b, nvir_b))
+        if isinstance(adc._scf, scf.rohf.ROHF):
+            temp += lib.einsum('i,i,jA,jB->AB', L_a, R_a, t1_1_b, t1_2_b, optimize = True)
+            temp += lib.einsum('i,i,jA,jB->AB', L_b, R_b, t1_1_b, t1_2_b, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,ja,kA,jkaB->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_a, R_a, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,ja,kA,jkaB->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_b, R_b, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+        temp += lib.einsum('i,i,jkaA,jkaB->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize = True)
+        temp += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_a, R_a, t2_1_b, t2_2_b, optimize = True)
+        temp += lib.einsum('i,i,jkaA,jkaB->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize = True)
+        temp += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_b, R_b, t2_1_b, t2_2_b, optimize = True)
+        rdm1_b[nocc_b:,nocc_b:] += temp + temp.T
         rdm1_b[nocc_b:,nocc_b:] -= lib.einsum('i,j,ikaB,jkaA->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_b[nocc_b:,nocc_b:] -= lib.einsum('i,j,jkaA,ikaB->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_a, R_a, t2_1_b, t2_2_b, optimize=True)
-        rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,jkBa,jkAa->AB', L_a, R_a, t2_1_b, t2_2_b, optimize=True)
-        rdm1_b[nocc_b:,nocc_b:] += lib.einsum('i,i,jkaA,jkaB->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[nocc_b:,nocc_b:] += lib.einsum('i,i,jkaB,jkaA->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_b[nocc_b:,nocc_b:] -= lib.einsum('i,j,kiaB,kjaA->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
         rdm1_b[nocc_b:,nocc_b:] -= lib.einsum('i,j,kjaA,kiaB->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize=True)
-        rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
-        rdm1_b[nocc_b:,nocc_b:] += 1/2 * lib.einsum('i,i,jkBa,jkAa->AB', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
         rdm1_b[nocc_b:,nocc_b:] -= lib.einsum('i,j,ikBa,jkAa->AB', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
         rdm1_b[nocc_b:,nocc_b:] -= lib.einsum('i,j,jkAa,ikBa->AB', L_b, R_b, t2_1_b, t2_2_b, optimize=True)
 
@@ -3553,7 +3493,7 @@ def make_rdm1_eigenvectors(adc, L, R):
         rdm1_b[nocc_b:,nocc_b:] += lib.einsum('Aij,j,iB->AB', L_bab, R_a, t1_2_b, optimize=True)
         rdm1_b[nocc_b:,nocc_b:] -= lib.einsum('Aij,i,jB->AB', L_bbb_u, R_b, t1_2_b, optimize=True)
 
-        if t1_1_a is not None:
+        if isinstance(adc._scf, scf.rohf.ROHF):
             rdm1_a[:nocc_a,:nocc_a] += 1/4 * lib.einsum('J,aij,Ib,ijab->IJ', L_a, R_aaa_u, t1_1_a,
                     t2_1_a, optimize=True)
             rdm1_a[:nocc_a,:nocc_a] -= 1/2 * lib.einsum('i,aIi,jb,Jjab->IJ', L_a, R_aaa_u, t1_1_a,
@@ -3843,8 +3783,12 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
     rdm1_a[:nocc_a,:nocc_a] += 0.5* lib.einsum('g,h,jgcd,ihcd->ij', L_a,R_a,t2_1_a,t2_1_a,optimize=True)
     rdm1_a[:nocc_a,:nocc_a] += lib.einsum('g,h,jgcd,ihcd->ij', L_b,R_b,t2_1_ab,t2_1_ab,optimize=True)
     temp = np.zeros((nocc_a, nocc_a))
-    temp += 0.25* lib.einsum('g,j,ghcd,ihcd->ij',L_a,R_a,t2_1_a,t2_1_a,optimize=True)
-    temp += 0.5* lib.einsum('g,j,ghcd,ihcd->ij',L_a,R_a,t2_1_ab,t2_1_ab,optimize=True)
+    temp += 1/4 * lib.einsum('g,j,ghcd,ihcd->ij', L_a, R_a, t2_1_a, t2_1_a, optimize = True)
+    temp += 1/2 * lib.einsum('g,j,ghcd,ihcd->ij', L_a, R_a, t2_1_ab, t2_1_ab, optimize = True)
+    if t1_1_a is not None:
+        temp += 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_a, R_a, t1_1_a, t1_1_a, optimize = True)
+        temp -= lib.einsum('i,aIi,Ja->IJ', L_a, R_aaa_u, t1_1_a, optimize = True)
+        temp -= lib.einsum('aJi,i,Ia->IJ', L_aba, R_b, t1_1_a, optimize = True)
     rdm1_a[:nocc_a,:nocc_a] += temp + temp.T
     rdm1_b[:nocc_b,:nocc_b] -= 0.5* lib.einsum('g,g,hjcd,hicd->ij', L_b,R_b,t2_1_b,t2_1_b,optimize=True)
     rdm1_b[:nocc_b,:nocc_b] -= 0.5* lib.einsum('g,g,hjcd,hicd->ij', L_a,R_a,t2_1_b,t2_1_b,optimize=True)
@@ -3853,27 +3797,19 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
     rdm1_b[:nocc_b,:nocc_b] += 0.5* lib.einsum('g,h,jgcd,ihcd->ij', L_b,R_b,t2_1_b,t2_1_b,optimize=True)
     rdm1_b[:nocc_b,:nocc_b] += lib.einsum('g,h,gjcd,hicd->ij', L_a,R_a,t2_1_ab,t2_1_ab,optimize=True)
     temp = np.zeros((nocc_b, nocc_b))
-    temp += 0.25* lib.einsum('g,j,ghcd,ihcd->ij',L_b,R_b,t2_1_b,t2_1_b,optimize=True)
-    temp += 0.5* lib.einsum('g,j,hgcd,hicd->ij',L_b,R_b,t2_1_ab,t2_1_ab,optimize=True)
+    temp += 1/4 * lib.einsum('g,j,ghcd,ihcd->ij', L_b, R_b, t2_1_b, t2_1_b, optimize = True)
+    temp += 1/2 * lib.einsum('g,j,hgcd,hicd->ij', L_b, R_b, t2_1_ab, t2_1_ab, optimize = True)
+    if t1_1_a is not None:
+        temp += 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_b, R_b, t1_1_b, t1_1_b, optimize = True)
+        temp -= lib.einsum('i,aIi,Ja->IJ', L_a, R_bab, t1_1_b, optimize = True)
+        temp -= lib.einsum('i,aIi,Ja->IJ', L_b, R_bbb_u, t1_1_b, optimize = True)
     rdm1_b[:nocc_b,:nocc_b] += temp + temp.T
 
     if t1_1_a is not None:
-        temp = 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_a, R_a, t1_1_a, t1_1_a, optimize=True)
-        rdm1_a[:nocc_a, :nocc_a] += temp + temp.T
         rdm1_a[:nocc_a, :nocc_a] -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_a, t1_1_a, optimize=True)
         rdm1_a[:nocc_a, :nocc_a] -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_a, t1_1_a, optimize=True)
         rdm1_b[:nocc_b, :nocc_b] -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_b, t1_1_b, optimize=True)
-        temp = 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_b, R_b, t1_1_b, t1_1_b, optimize=True)
-        rdm1_b[:nocc_b, :nocc_b] += temp + temp.T
         rdm1_b[:nocc_b, :nocc_b] -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_b, t1_1_b, optimize=True)
-        temp = np.zeros((nocc_a, nocc_a))
-        temp += lib.einsum('i,aIi,Ja->IJ', L_a, R_aaa_u, t1_1_a, optimize=True)
-        temp += lib.einsum('aJi,i,Ia->IJ', L_aba, R_b, t1_1_a, optimize=True)
-        rdm1_a[:nocc_a, :nocc_a] -= temp + temp.T
-        temp = np.zeros((nocc_b, nocc_b))
-        temp += lib.einsum('i,aIi,Ja->IJ', L_a, R_bab, t1_1_b, optimize=True)
-        temp += lib.einsum('i,aIi,Ja->IJ', L_b, R_bbb_u, t1_1_b, optimize=True)
-        rdm1_b[:nocc_b, :nocc_b] -= temp + temp.T
 
 # block- ab
 
@@ -4003,7 +3939,7 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
         ###################################################
 
 # block- ij
-        ### 030 ###
+        ### 030 & 021 & 120 ###
         temp = np.zeros((nocc_a, nocc_a))
         temp += 1/4 * lib.einsum('J,i,Ijab,ijab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize = True)
         temp += 1/4 * lib.einsum('J,i,ijab,Ijab->IJ', L_a, R_a, t2_1_a, t2_2_a, optimize = True)
@@ -4015,7 +3951,34 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
         temp -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_b, R_b, t2_1_a, t2_2_a, optimize = True)
         temp -= lib.einsum('i,i,Ijab,Jjab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize = True)
         temp += lib.einsum('i,j,Iiab,Jjab->IJ', L_b, R_b, t2_1_ab, t2_2_ab, optimize = True)
-        rdm1_a[:nocc_a, :nocc_a] += temp + temp.T
+        temp -= lib.einsum('i,aIi,Ja->IJ', L_a, R_aaa_u, t1_2_a, optimize = True)
+        temp -= lib.einsum('aJi,i,Ia->IJ', L_aba, R_b, t1_2_a, optimize = True)
+        if t1_1_a is not None:
+            temp += 1/2 * lib.einsum('J,i,Ia,ia->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize = True)
+            temp += 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize = True)
+            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize = True)
+            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_a, t1_2_a, optimize = True)
+            temp += 1/6 * lib.einsum('J,i,Ia,jb,ijab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/3 * lib.einsum('J,i,ia,jb,Ijab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,i,Ia,jb,Jjab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_a, R_a, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+            temp -= 1/2 * lib.einsum('i,i,Ia,jb,Jjab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,j,Ia,ib,Jjab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_b, R_b, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+            temp -= 1/2 * lib.einsum('i,aIi,jb,Jjab->IJ', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize = True)
+            temp += 1/2 * lib.einsum('i,aIj,ib,Jjab->IJ', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize = True)
+            temp += 1/4 * lib.einsum('J,aij,Ib,ijab->IJ', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize = True)
+            temp -= lib.einsum('i,aij,Ib,Jjab->IJ', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize = True)
+            temp -= 1/2 * lib.einsum('i,aIi,jb,Jjab->IJ', L_a, R_aaa_u, t1_1_b, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('aJi,i,jb,Ijab->IJ', L_aba, R_b, t1_1_a, t2_1_a, optimize = True)
+            temp += lib.einsum('aij,j,Jb,Iiab->IJ', L_aba, R_b, t1_1_a, t2_1_a, optimize = True)
+            temp -= 1/2 * lib.einsum('aJi,i,jb,Ijab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('aJi,j,jb,Iiab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,ajI,ib,Jjba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('J,aij,Ib,jiba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize = True)
+            temp -= lib.einsum('i,aji,Ib,Jjba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize = True)
+            temp += lib.einsum('i,aij,Ib,Jjba->IJ', L_b, R_bbb_u, t1_1_a, t2_1_ab, optimize = True)
+        rdm1_a[:nocc_a,:nocc_a] += temp + temp.T
         temp = np.zeros((nocc_b, nocc_b))
         temp -= lib.einsum('i,i,jIab,jJab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize = True)
         temp += lib.einsum('i,j,iIab,jJab->IJ', L_a, R_a, t2_1_ab, t2_2_ab, optimize = True)
@@ -4027,18 +3990,36 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
         temp += 1/4 * lib.einsum('J,i,ijab,Ijab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize = True)
         temp -= 1/2 * lib.einsum('i,i,Ijab,Jjab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize = True)
         temp += 1/2 * lib.einsum('i,j,Iiab,Jjab->IJ', L_b, R_b, t2_1_b, t2_2_b, optimize = True)
-        rdm1_b[:nocc_b, :nocc_b] += temp + temp.T
+        temp -= lib.einsum('i,aIi,Ja->IJ', L_a, R_bab, t1_2_b, optimize = True)
+        temp -= lib.einsum('i,aIi,Ja->IJ', L_b, R_bbb_u, t1_2_b, optimize = True)
+        if t1_1_a is not None:
+            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_b, t1_2_b, optimize = True)
+            temp += 1/2 * lib.einsum('J,i,Ia,ia->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize = True)
+            temp += 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize = True)
+            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize = True)
+            temp -= 1/2 * lib.einsum('i,i,ja,Ib,jJab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,j,ia,Ib,jJab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_a, R_a, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+            temp += 1/6 * lib.einsum('J,i,ja,Ib,jiab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/3 * lib.einsum('J,i,ja,ib,jIab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,i,ja,Ib,jJab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,Ijab,ja,Jb->IJ', L_b, R_b, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+            temp += lib.einsum('i,aij,Ib,jJab->IJ', L_a, R_aaa_u, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('aij,I,Jb,ijab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('aiJ,j,jb,iIab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize = True)
+            temp -= lib.einsum('aij,j,Jb,iIab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,aIi,jb,jJba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,aIj,ib,jJba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,aIi,jb,Jjab->IJ', L_a, R_bab, t1_1_b, t2_1_b, optimize = True)
+            temp += lib.einsum('i,aji,Ib,Jjab->IJ', L_a, R_bab, t1_1_b, t2_1_b, optimize = True)
+            temp -= 1/2 * lib.einsum('i,aIi,jb,jJba->IJ', L_b, R_bbb_u, t1_1_a, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,aIi,jb,Jjab->IJ', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize = True)
+            temp += 1/2 * lib.einsum('i,aIj,ib,Jjab->IJ', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize = True)
+            temp += 1/4 * lib.einsum('J,aij,Ib,ijab->IJ', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize = True)
+            temp -= lib.einsum('i,aij,Ib,Jjab->IJ', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize = True)
+        rdm1_b[:nocc_b,:nocc_b] += temp + temp.T
 
         if t1_1_a is not None:
-            temp = np.zeros((nocc_a, nocc_a))
-            temp += 1/2 * lib.einsum('J,i,Ia,ia->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            temp += 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_a, t1_2_a, optimize=True)
-            temp += 1/6 * lib.einsum('J,i,Ia,jb,ijab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/3 * lib.einsum('J,i,ia,jb,Ijab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,i,Ia,jb,Jjab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            rdm1_a[:nocc_a, :nocc_a] += temp + temp.T
             rdm1_a[:nocc_a, :nocc_a] += 1/3 *  lib.einsum('J,i,Ijab,ia,jb->IJ', L_a, R_a, t2_1_a, t1_1_a, t1_1_a,
                 optimize=True)
             rdm1_a[:nocc_a, :nocc_a] -= 1/6 *  lib.einsum('J,i,ijab,ja,Ib->IJ', L_a, R_a, t2_1_a, t1_1_a, t1_1_a,
@@ -4047,39 +4028,10 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
                 optimize=True)
             rdm1_a[:nocc_a, :nocc_a] -= 1/6 *  lib.einsum('i,I,ijab,ja,Jb->IJ', L_a, R_a, t2_1_a, t1_1_a, t1_1_a,
                 optimize=True)
-            rdm1_a[:nocc_a, :nocc_a] += 1/2 *  lib.einsum('i,i,Ijab,ja,Jb->IJ', L_a, R_a, t2_1_a, t1_1_a, t1_1_a,
-                optimize=True)
-            rdm1_a[:nocc_a, :nocc_a] += 1/2 *  lib.einsum('i,i,Jjab,ja,Ib->IJ', L_a, R_a, t2_1_a, t1_1_a, t1_1_a,
-                optimize=True)
             rdm1_a[:nocc_a, :nocc_a] -= 1/2 *  lib.einsum('i,j,Iiab,ja,Jb->IJ', L_a, R_a, t2_1_a, t1_1_a, t1_1_a,
                 optimize=True)
             rdm1_a[:nocc_a, :nocc_a] -= 1/2 *  lib.einsum('i,j,Jjab,ia,Ib->IJ', L_a, R_a, t2_1_a, t1_1_a, t1_1_a,
                 optimize=True)
-            temp = np.zeros((nocc_a, nocc_a))
-            temp -= 1/2 * lib.einsum('i,i,Ia,jb,Jjab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,j,Ia,ib,Jjab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            rdm1_a[:nocc_a, :nocc_a] += temp + temp.T
-            rdm1_a[:nocc_a, :nocc_a] += 1/2 *  lib.einsum('i,i,Ijab,ja,Jb->IJ', L_b, R_b, t2_1_a, t1_1_a, t1_1_a,
-                optimize=True)
-            rdm1_a[:nocc_a, :nocc_a] += 1/2 *  lib.einsum('i,i,Jjab,ja,Ib->IJ', L_b, R_b, t2_1_a, t1_1_a, t1_1_a,
-                optimize=True)
-            temp = np.zeros((nocc_b, nocc_b))
-            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_a, R_a, t1_1_b, t1_2_b, optimize=True)
-            temp += 1/2 * lib.einsum('J,i,Ia,ia->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            temp += 1/2 * lib.einsum('J,i,ia,Ia->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            temp -= lib.einsum('i,i,Ia,Ja->IJ', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            temp -= 1/2 * lib.einsum('i,i,ja,Ib,jJab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,j,ia,Ib,jJab->IJ', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            rdm1_b[:nocc_b, :nocc_b] += temp + temp.T
-            rdm1_b[:nocc_b, :nocc_b] += 1/2 *  lib.einsum('i,i,Ijab,ja,Jb->IJ', L_a, R_a, t2_1_b, t1_1_b, t1_1_b,
-                optimize=True)
-            rdm1_b[:nocc_b, :nocc_b] += 1/2 *  lib.einsum('i,i,Jjab,ja,Ib->IJ', L_a, R_a, t2_1_b, t1_1_b, t1_1_b,
-                optimize=True)
-            temp = np.zeros((nocc_b, nocc_b))
-            temp += 1/6 * lib.einsum('J,i,ja,Ib,jiab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/3 * lib.einsum('J,i,ja,ib,jIab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,i,ja,Ib,jJab->IJ', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            rdm1_b[:nocc_b, :nocc_b] += temp + temp.T
             rdm1_b[:nocc_b, :nocc_b] += 1/3 *  lib.einsum('J,i,Ijab,ia,jb->IJ', L_b, R_b, t2_1_b, t1_1_b, t1_1_b,
                 optimize=True)
             rdm1_b[:nocc_b, :nocc_b] -= 1/6 *  lib.einsum('J,i,ijab,ja,Ib->IJ', L_b, R_b, t2_1_b, t1_1_b, t1_1_b,
@@ -4088,59 +4040,13 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
                 optimize=True)
             rdm1_b[:nocc_b, :nocc_b] -= 1/6 *  lib.einsum('i,I,ijab,ja,Jb->IJ', L_b, R_b, t2_1_b, t1_1_b, t1_1_b,
                 optimize=True)
-            rdm1_b[:nocc_b, :nocc_b] += 1/2 *  lib.einsum('i,i,Ijab,ja,Jb->IJ', L_b, R_b, t2_1_b, t1_1_b, t1_1_b,
-                optimize=True)
-            rdm1_b[:nocc_b, :nocc_b] += 1/2 *  lib.einsum('i,i,Jjab,ja,Ib->IJ', L_b, R_b, t2_1_b, t1_1_b, t1_1_b,
-                optimize=True)
             rdm1_b[:nocc_b, :nocc_b] -= 1/2 *  lib.einsum('i,j,Iiab,ja,Jb->IJ', L_b, R_b, t2_1_b, t1_1_b, t1_1_b,
                 optimize=True)
             rdm1_b[:nocc_b, :nocc_b] -= 1/2 *  lib.einsum('i,j,Jjab,ia,Ib->IJ', L_b, R_b, t2_1_b, t1_1_b, t1_1_b,
                 optimize=True)
 
-        ### 021 & 120 ###
-        temp = np.zeros((nocc_a, nocc_a))
-        temp -= lib.einsum('i,aIi,Ja->IJ', L_a, R_aaa_u, t1_2_a, optimize = True)
-        temp -= lib.einsum('aJi,i,Ia->IJ', L_aba, R_b, t1_2_a, optimize = True)
-        rdm1_a[:nocc_a, :nocc_a] += temp + temp.T
-        temp = np.zeros((nocc_b, nocc_b))
-        temp -= lib.einsum('i,aIi,Ja->IJ', L_a, R_bab, t1_2_b, optimize = True)
-        temp -= lib.einsum('i,aIi,Ja->IJ', L_b, R_bbb_u, t1_2_b, optimize = True)
-        rdm1_b[:nocc_b, :nocc_b] += temp + temp.T
-
-        if t1_1_a is not None:
-            temp = np.zeros((nocc_a, nocc_a))
-            temp -= 1/2 * lib.einsum('i,aIi,jb,Jjab->IJ', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize=True)
-            temp += 1/2 * lib.einsum('i,aIj,ib,Jjab->IJ', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize=True)
-            temp += 1/4 * lib.einsum('J,aij,Ib,ijab->IJ', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize=True)
-            temp -= lib.einsum('i,aij,Ib,Jjab->IJ', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize=True)
-            temp -= 1/2 * lib.einsum('i,aIi,jb,Jjab->IJ', L_a, R_aaa_u, t1_1_b, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('aJi,i,jb,Ijab->IJ', L_aba, R_b, t1_1_a, t2_1_a, optimize=True)
-            temp += lib.einsum('aij,j,Jb,Iiab->IJ', L_aba, R_b, t1_1_a, t2_1_a, optimize=True)
-            temp -= 1/2 * lib.einsum('aJi,i,jb,Ijab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('aJi,j,jb,Iiab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,ajI,ib,Jjba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('J,aij,Ib,jiba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize=True)
-            temp -= lib.einsum('i,aji,Ib,Jjba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize=True)
-            temp += lib.einsum('i,aij,Ib,Jjba->IJ', L_b, R_bbb_u, t1_1_a, t2_1_ab, optimize=True)
-            rdm1_a[:nocc_a, :nocc_a] += temp + temp.T
-            temp = np.zeros((nocc_b, nocc_b))
-            temp += lib.einsum('i,aij,Ib,jJab->IJ', L_a, R_aaa_u, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('aij,I,Jb,ijab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('aiJ,j,jb,iIab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize=True)
-            temp -= lib.einsum('aij,j,Jb,iIab->IJ', L_aba, R_b, t1_1_b, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,aIi,jb,jJba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,aIj,ib,jJba->IJ', L_a, R_bab, t1_1_a, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,aIi,jb,Jjab->IJ', L_a, R_bab, t1_1_b, t2_1_b, optimize=True)
-            temp += lib.einsum('i,aji,Ib,Jjab->IJ', L_a, R_bab, t1_1_b, t2_1_b, optimize=True)
-            temp -= 1/2 * lib.einsum('i,aIi,jb,jJba->IJ', L_b, R_bbb_u, t1_1_a, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,aIi,jb,Jjab->IJ', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize=True)
-            temp += 1/2 * lib.einsum('i,aIj,ib,Jjab->IJ', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize=True)
-            temp += 1/4 * lib.einsum('J,aij,Ib,ijab->IJ', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize=True)
-            temp -= lib.einsum('i,aij,Ib,Jjab->IJ', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize=True)
-            rdm1_b[:nocc_b, :nocc_b] += temp + temp.T
-
 # block- ab
-        ### 030 ###
+        ### 030 & 021 & 120 ###
         temp = np.zeros((nvir_a, nvir_a))
         temp += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_a, R_a, t2_1_a, t2_2_a, optimize = True)
         temp -= lib.einsum('i,j,ikBa,jkAa->AB', L_a, R_a, t2_1_a, t2_2_a, optimize = True)
@@ -4149,7 +4055,33 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
         temp += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_b, R_b, t2_1_a, t2_2_a, optimize = True)
         temp += lib.einsum('i,i,jkAa,jkBa->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize = True)
         temp -= lib.einsum('i,j,kiBa,kjAa->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize = True)
-        rdm1_a[nocc_a:, nocc_a:] += temp + temp.T
+        temp -= lib.einsum('i,Bij,jA->AB', L_a, R_aaa_u, t1_2_a, optimize = True)
+        temp += lib.einsum('Aij,j,iB->AB', L_aba, R_b, t1_2_a, optimize = True)
+        if t1_1_a is not None:
+            temp += lib.einsum('i,i,jA,jB->AB', L_a, R_a, t1_1_a, t1_2_a, optimize = True)
+            temp -= lib.einsum('i,j,iB,jA->AB', L_a, R_a, t1_1_a, t1_2_a, optimize = True)
+            temp += lib.einsum('i,i,jA,jB->AB', L_b, R_b, t1_1_a, t1_2_a, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jA,ka,jkBa->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,j,iB,ka,jkAa->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_a, R_a, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+            temp -= 1/2 * lib.einsum('i,j,ikBa,jA,ka->AB', L_a, R_a, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+            temp += 1/2 * lib.einsum('i,j,ikBa,ja,kA->AB', L_a, R_a, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jA,ka,jkBa->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,j,kA,ja,kiBa->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_b, R_b, t2_1_a, t1_1_a, t1_1_a, optimize = True)
+            temp -= 1/2 * lib.einsum('i,Bij,ka,jkAa->AB', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize = True)
+            temp -= 1/4 * lib.einsum('i,Bjk,ia,jkAa->AB', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize = True)
+            temp += lib.einsum('i,aij,kB,jkAa->AB', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize = True)
+            temp += 1/2 * lib.einsum('i,ajk,iB,jkAa->AB', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize = True)
+            temp -= 1/2 * lib.einsum('i,Bij,ka,jkAa->AB', L_a, R_aaa_u, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('Aij,j,ka,ikBa->AB', L_aba, R_b, t1_1_a, t2_1_a, optimize = True)
+            temp -= lib.einsum('aij,j,kA,ikBa->AB', L_aba, R_b, t1_1_a, t2_1_a, optimize = True)
+            temp += 1/2 * lib.einsum('Aij,j,ka,ikBa->AB', L_aba, R_b, t1_1_b, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('Aij,k,ka,ijBa->AB', L_aba, R_b, t1_1_b, t2_1_ab, optimize = True)
+            temp += lib.einsum('i,aji,kB,kjAa->AB', L_a, R_bab, t1_1_a, t2_1_ab, optimize = True)
+            temp -= lib.einsum('i,ajk,iB,kjAa->AB', L_a, R_bab, t1_1_a, t2_1_ab, optimize = True)
+            temp -= lib.einsum('i,aij,kB,kjAa->AB', L_b, R_bbb_u, t1_1_a, t2_1_ab, optimize = True)
+        rdm1_a[nocc_a:,nocc_a:] += temp + temp.T
         temp = np.zeros((nvir_b, nvir_b))
         temp += lib.einsum('i,i,jkaA,jkaB->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize = True)
         temp -= lib.einsum('i,j,ikaB,jkaA->AB', L_a, R_a, t2_1_ab, t2_2_ab, optimize = True)
@@ -4158,75 +4090,34 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
         temp -= lib.einsum('i,j,kiaB,kjaA->AB', L_b, R_b, t2_1_ab, t2_2_ab, optimize = True)
         temp += 1/2 * lib.einsum('i,i,jkAa,jkBa->AB', L_b, R_b, t2_1_b, t2_2_b, optimize = True)
         temp -= lib.einsum('i,j,ikBa,jkAa->AB', L_b, R_b, t2_1_b, t2_2_b, optimize = True)
-        rdm1_b[nocc_b:, nocc_b:] += temp + temp.T
-
-        if t1_1_a is not None:
-            temp = np.zeros((nvir_a, nvir_a))
-            temp += lib.einsum('i,i,jA,jB->AB', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            temp -= lib.einsum('i,j,iB,jA->AB', L_a, R_a, t1_1_a, t1_2_a, optimize=True)
-            temp += lib.einsum('i,i,jA,jB->AB', L_b, R_b, t1_1_a, t1_2_a, optimize=True)
-            temp += 1/2 * lib.einsum('i,i,jA,ka,jkBa->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,j,iB,ka,jkAa->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_a, R_a, t2_1_a, t1_1_a, t1_1_a, optimize=True)
-            temp -= 1/2 * lib.einsum('i,j,ikBa,jA,ka->AB', L_a, R_a, t2_1_a, t1_1_a, t1_1_a, optimize=True)
-            temp += 1/2 * lib.einsum('i,j,ikBa,ja,kA->AB', L_a, R_a, t2_1_a, t1_1_a, t1_1_a, optimize=True)
-            temp += 1/2 * lib.einsum('i,i,jA,ka,jkBa->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,j,kA,ja,kiBa->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_b, R_b, t2_1_a, t1_1_a, t1_1_a, optimize=True)
-            rdm1_a[nocc_a:, nocc_a:] += temp + temp.T
-            temp = np.zeros((nvir_b, nvir_b))
-            temp += lib.einsum('i,i,jA,jB->AB', L_a, R_a, t1_1_b, t1_2_b, optimize=True)
-            temp += lib.einsum('i,i,jA,jB->AB', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            temp -= lib.einsum('i,j,iB,jA->AB', L_b, R_b, t1_1_b, t1_2_b, optimize=True)
-            temp += 1/2 * lib.einsum('i,i,ja,kA,jkaB->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,j,ia,kB,jkaA->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_a, R_a, t2_1_b, t1_1_b, t1_1_b, optimize=True)
-            temp += 1/2 * lib.einsum('i,i,ja,kA,jkaB->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,j,ka,iB,kjaA->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_b, R_b, t2_1_b, t1_1_b, t1_1_b, optimize=True)
-            temp -= 1/2 * lib.einsum('i,j,ikBa,jA,ka->AB', L_b, R_b, t2_1_b, t1_1_b, t1_1_b, optimize=True)
-            temp += 1/2 * lib.einsum('i,j,ikBa,ja,kA->AB', L_b, R_b, t2_1_b, t1_1_b, t1_1_b, optimize=True)
-            rdm1_b[nocc_b:, nocc_b:] += temp + temp.T
-
-        ### 021 & 120 ###
-        temp = np.zeros((nvir_a, nvir_a))
-        temp -= lib.einsum('i,Bij,jA->AB', L_a, R_aaa_u, t1_2_a, optimize = True)
-        temp += lib.einsum('Aij,j,iB->AB', L_aba, R_b, t1_2_a, optimize = True)
-        rdm1_a[nocc_a:, nocc_a:] += temp + temp.T
-        temp = np.zeros((nvir_b, nvir_b))
         temp += lib.einsum('i,Bji,jA->AB', L_a, R_bab, t1_2_b, optimize = True)
         temp -= lib.einsum('i,Bij,jA->AB', L_b, R_bbb_u, t1_2_b, optimize = True)
-        rdm1_b[nocc_b:, nocc_b:] += temp + temp.T
-
         if t1_1_a is not None:
-            temp = np.zeros((nvir_a, nvir_a))
-            temp -= 1/2 * lib.einsum('i,Bij,ka,jkAa->AB', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize=True)
-            temp -= 1/4 * lib.einsum('i,Bjk,ia,jkAa->AB', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize=True)
-            temp += lib.einsum('i,aij,kB,jkAa->AB', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize=True)
-            temp += 1/2 * lib.einsum('i,ajk,iB,jkAa->AB', L_a, R_aaa_u, t1_1_a, t2_1_a, optimize=True)
-            temp -= 1/2 * lib.einsum('i,Bij,ka,jkAa->AB', L_a, R_aaa_u, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('Aij,j,ka,ikBa->AB', L_aba, R_b, t1_1_a, t2_1_a, optimize=True)
-            temp -= lib.einsum('aij,j,kA,ikBa->AB', L_aba, R_b, t1_1_a, t2_1_a, optimize=True)
-            temp += 1/2 * lib.einsum('Aij,j,ka,ikBa->AB', L_aba, R_b, t1_1_b, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('Aij,k,ka,ijBa->AB', L_aba, R_b, t1_1_b, t2_1_ab, optimize=True)
-            temp += lib.einsum('i,aji,kB,kjAa->AB', L_a, R_bab, t1_1_a, t2_1_ab, optimize=True)
-            temp -= lib.einsum('i,ajk,iB,kjAa->AB', L_a, R_bab, t1_1_a, t2_1_ab, optimize=True)
-            temp -= lib.einsum('i,aij,kB,kjAa->AB', L_b, R_bbb_u, t1_1_a, t2_1_ab, optimize=True)
-            rdm1_a[nocc_a:, nocc_a:] += temp + temp.T
-            temp = np.zeros((nvir_b, nvir_b))
-            temp -= lib.einsum('i,aij,kB,jkaA->AB', L_a, R_aaa_u, t1_1_b, t2_1_ab, optimize=True)
-            temp += lib.einsum('aij,j,kA,ikaB->AB', L_aba, R_b, t1_1_b, t2_1_ab, optimize=True)
-            temp -= lib.einsum('aij,k,kA,ijaB->AB', L_aba, R_b, t1_1_b, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,Bji,ka,kjaA->AB', L_a, R_bab, t1_1_a, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,Bjk,ia,kjaA->AB', L_a, R_bab, t1_1_a, t2_1_ab, optimize=True)
-            temp += 1/2 * lib.einsum('i,Bji,ka,jkAa->AB', L_a, R_bab, t1_1_b, t2_1_b, optimize=True)
-            temp -= lib.einsum('i,aji,kB,jkAa->AB', L_a, R_bab, t1_1_b, t2_1_b, optimize=True)
-            temp -= 1/2 * lib.einsum('i,Bij,ka,kjaA->AB', L_b, R_bbb_u, t1_1_a, t2_1_ab, optimize=True)
-            temp -= 1/2 * lib.einsum('i,Bij,ka,jkAa->AB', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize=True)
-            temp -= 1/4 * lib.einsum('i,Bjk,ia,jkAa->AB', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize=True)
-            temp += lib.einsum('i,aij,kB,jkAa->AB', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize=True)
-            temp += 1/2 * lib.einsum('i,ajk,iB,jkAa->AB', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize=True)
-            rdm1_b[nocc_b:, nocc_b:] += temp + temp.T
+            temp += lib.einsum('i,i,jA,jB->AB', L_a, R_a, t1_1_b, t1_2_b, optimize = True)
+            temp += lib.einsum('i,i,jA,jB->AB', L_b, R_b, t1_1_b, t1_2_b, optimize = True)
+            temp -= lib.einsum('i,j,iB,jA->AB', L_b, R_b, t1_1_b, t1_2_b, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,ja,kA,jkaB->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,j,ia,kB,jkaA->AB', L_a, R_a, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_a, R_a, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,ja,kA,jkaB->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,j,ka,iB,kjaA->AB', L_b, R_b, t1_1_a, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,i,jkAa,jB,ka->AB', L_b, R_b, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+            temp -= 1/2 * lib.einsum('i,j,ikBa,jA,ka->AB', L_b, R_b, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+            temp += 1/2 * lib.einsum('i,j,ikBa,ja,kA->AB', L_b, R_b, t2_1_b, t1_1_b, t1_1_b, optimize = True)
+            temp -= lib.einsum('i,aij,kB,jkaA->AB', L_a, R_aaa_u, t1_1_b, t2_1_ab, optimize = True)
+            temp += lib.einsum('aij,j,kA,ikaB->AB', L_aba, R_b, t1_1_b, t2_1_ab, optimize = True)
+            temp -= lib.einsum('aij,k,kA,ijaB->AB', L_aba, R_b, t1_1_b, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,Bji,ka,kjaA->AB', L_a, R_bab, t1_1_a, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,Bjk,ia,kjaA->AB', L_a, R_bab, t1_1_a, t2_1_ab, optimize = True)
+            temp += 1/2 * lib.einsum('i,Bji,ka,jkAa->AB', L_a, R_bab, t1_1_b, t2_1_b, optimize = True)
+            temp -= lib.einsum('i,aji,kB,jkAa->AB', L_a, R_bab, t1_1_b, t2_1_b, optimize = True)
+            temp -= 1/2 * lib.einsum('i,Bij,ka,kjaA->AB', L_b, R_bbb_u, t1_1_a, t2_1_ab, optimize = True)
+            temp -= 1/2 * lib.einsum('i,Bij,ka,jkAa->AB', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize = True)
+            temp -= 1/4 * lib.einsum('i,Bjk,ia,jkAa->AB', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize = True)
+            temp += lib.einsum('i,aij,kB,jkAa->AB', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize = True)
+            temp += 1/2 * lib.einsum('i,ajk,iB,jkAa->AB', L_b, R_bbb_u, t1_1_b, t2_1_b, optimize = True)
+        rdm1_b[nocc_b:,nocc_b:] += temp + temp.T
+
 
 # block- ia
         ### 030 ###

@@ -2118,8 +2118,7 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
     rdm1[cvs_list, cvs_list] += 4 * einsum('aij,aij->', L2_ecc, R2_ecc, optimize = einsum_type)
     rdm1[cvs_list, cvs_list] -= 2 * einsum('aij,aji->', L2_ecc, R2_ecc, optimize = einsum_type)
     rdm1[cvs_list, cvs_list] += 4 * einsum('aij,aij->', L2_ecv, R2_ecv, optimize = einsum_type)
-    rdm1[cvs_list, cvs_list] -= 2 * einsum('aij,aji->', L2_ecv, R2_evc, optimize = einsum_type)
-    rdm1[cvs_list, cvs_list] -= 2 * einsum('aij,aji->', L2_evc, R2_ecv, optimize = einsum_type)
+    rdm1[cvs_list,cvs_list] -= 4 * einsum('aij,aji->', L2_ecv, R2_evc, optimize = einsum_type)
     rdm1[cvs_list, cvs_list] += 4 * einsum('aij,aij->', L2_evc, R2_evc, optimize = einsum_type)
 
 ########### block- kl
@@ -2140,8 +2139,7 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
     rdm1[val_list, val_list] += 4 * einsum('aij,aij->', L2_ecc, R2_ecc, optimize = einsum_type)
     rdm1[val_list, val_list] -= 2 * einsum('aij,aji->', L2_ecc, R2_ecc, optimize = einsum_type)
     rdm1[val_list, val_list] += 4 * einsum('aij,aij->', L2_ecv, R2_ecv, optimize = einsum_type)
-    rdm1[val_list, val_list] -= 2 * einsum('aij,aji->', L2_ecv, R2_evc, optimize = einsum_type)
-    rdm1[val_list, val_list] -= 2 * einsum('aij,aji->', L2_evc, R2_ecv, optimize = einsum_type)
+    rdm1[val_list,val_list] -= 4 * einsum('aij,aji->', L2_ecv, R2_evc, optimize = einsum_type)
     rdm1[val_list, val_list] += 4 * einsum('aij,aij->', L2_evc, R2_evc, optimize = einsum_type)
 
 ########### block- ik
@@ -2239,14 +2237,10 @@ def make_rdm1_symm_eigenvectors(adc, L, R):
 
         # 030 COR-COR
         temp = np.zeros((ncvs, ncvs))
-        temp += einsum('J,i,Ijab,ijab->IJ', L1, R1, t1_xxee, t2_xxee, optimize = einsum_type)
-        temp -= 1/2 * einsum('J,i,Ijab,ijba->IJ', L1, R1, t1_xxee, t2_xxee, optimize = einsum_type)
-        temp += einsum('J,i,Ijab,ijab->IJ', L1, R1, t1_xvee, t2_xvee, optimize = einsum_type)
-        temp -= 1/2 * einsum('J,i,Ijab,ijba->IJ', L1, R1, t1_xvee, t2_xvee, optimize = einsum_type)
-        temp += einsum('J,i,ijab,Ijab->IJ', L1, R1, t1_xxee, t2_xxee, optimize = einsum_type)
-        temp -= 1/2 * einsum('J,i,ijab,Ijba->IJ', L1, R1, t1_xxee, t2_xxee, optimize = einsum_type)
-        temp += einsum('J,i,ijab,Ijab->IJ', L1, R1, t1_xvee, t2_xvee, optimize = einsum_type)
-        temp -= 1/2 * einsum('J,i,ijab,Ijba->IJ', L1, R1, t1_xvee, t2_xvee, optimize = einsum_type)
+        temp += 2 * einsum('J,i,Ijab,ijab->IJ', L1, R1, t1_xxee, t2_xxee, optimize = einsum_type)
+        temp -= einsum('J,i,Ijab,ijba->IJ', L1, R1, t1_xxee, t2_xxee, optimize = einsum_type)
+        temp += 2 * einsum('J,i,Ijab,ijab->IJ', L1, R1, t1_xvee, t2_xvee, optimize = einsum_type)
+        temp -= einsum('J,i,Ijab,ijba->IJ', L1, R1, t1_xvee, t2_xvee, optimize = einsum_type)
         temp -= 4 * einsum('i,i,Ijab,Jjab->IJ', L1, R1, t1_xxee, t2_xxee, optimize = einsum_type)
         temp += 2 * einsum('i,i,Ijab,Jjba->IJ', L1, R1, t1_xxee, t2_xxee, optimize = einsum_type)
         temp -= 4 * einsum('i,i,Ijab,Jjab->IJ', L1, R1, t1_xvee, t2_xvee, optimize = einsum_type)
