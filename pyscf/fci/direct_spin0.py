@@ -249,12 +249,6 @@ def kernel_ms0(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     pspace_size = min(num_dets, pspace_size)
     nroots = min(num_dets, nroots)
     na = cistring.num_strings(norb, nelec[0])
-    addr = [0]
-    pw = pv = None
-    if pspace_size > 0 and norb < 64:
-        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
-        pw, pv = fci.eig(h0)
-
     if getattr(fci, 'sym_allowed_idx', None):
         # Remove symmetry forbidden elements
         sym_idx = numpy.hstack(fci.sym_allowed_idx)
@@ -267,7 +261,11 @@ def kernel_ms0(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
         log.warn('Not enough memory for FCI solver. '
                  'The minimal requirement is %.0f MB', hdiag.size*60e-6)
 
-    if pspace_size >= civec_size and ci0 is None and not davidson_only:
+    addr = [0]
+    pw = pv = None
+    if pspace_size >= civec_size and ci0 is None and not davidson_only and pspace_size > 0 and norb < 64:
+        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
+        pw, pv = fci.eig(h0)
         e = []
         civec = []
         for i in range(pspace_size):
@@ -313,11 +311,12 @@ def kernel_ms0(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
         if callable(getattr(fci, 'get_init_guess', None)):
             return fci.get_init_guess(norb, nelec, nroots, hdiag)
         else:
+            init_addr = addr if len(addr) >= nroots else numpy.argsort(hdiag)[:nroots]
             x0 = []
             for i in range(nroots):
                 x = numpy.zeros((na,na))
-                addra = addr[i] // na
-                addrb = addr[i] % na
+                addra = init_addr[i] // na
+                addrb = init_addr[i] % na
                 if addra == addrb:
                     x[addra,addrb] = 1
                 else:
