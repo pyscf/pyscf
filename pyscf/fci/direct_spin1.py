@@ -167,7 +167,27 @@ def make_hdiag(h1e, eri, norb, nelec, compress=False):
 
     neleca, nelecb = _unpack_nelec(nelec)
     h1e = numpy.asarray(h1e, order='C')
-    eri = numpy.asarray(ao2mo.restore(1, eri, norb), order='C')
+    if eri.ndim == 2 and eri.shape[0] == eri.shape[1] == norb * (norb + 1) // 2:
+        # Extract Coulomb jdiag[i,j]=(ii|jj) and Exchange kdiag[i,j]=(ij|ij) directly from s4
+        diag_pair = numpy.arange(norb) * (numpy.arange(norb) + 3) // 2
+        jdiag = numpy.asarray(eri[numpy.ix_(diag_pair, diag_pair)], order='C')
+        kdiag = numpy.asarray(lib.unpack_tril(numpy.diag(eri)), order='C')
+    elif eri.ndim == 1 and eri.size == (norb * (norb + 1) // 2) * (norb * (norb + 1) // 2 + 1) // 2:
+        # 8-fold symmetric s8: extract directly without unpacking M^4
+        diag_pair = numpy.arange(norb) * (numpy.arange(norb) + 3) // 2
+        jdiag = numpy.empty((norb, norb), dtype=numpy.float64)
+        for i, di in enumerate(diag_pair):
+            off = di * (di + 1) // 2
+            vals = eri[off + diag_pair[:i + 1]]
+            jdiag[i, :i + 1] = vals
+            jdiag[:i + 1, i] = vals
+        npair = norb * (norb + 1) // 2
+        pair_diag_idx = numpy.arange(npair) * (numpy.arange(npair) + 3) // 2
+        kdiag = numpy.asarray(lib.unpack_tril(eri[pair_diag_idx]), order='C')
+    else:
+        eri = numpy.asarray(ao2mo.restore(1, eri, norb), order='C')
+        jdiag = numpy.asarray(numpy.einsum('iijj->ij', eri), order='C')
+        kdiag = numpy.asarray(numpy.einsum('ijji->ij', eri), order='C')
     occslsta = occslstb = cistring.gen_occslst(range(norb), neleca)
     if neleca != nelecb:
         occslstb = cistring.gen_occslst(range(norb), nelecb)
@@ -175,8 +195,6 @@ def make_hdiag(h1e, eri, norb, nelec, compress=False):
     nb = len(occslstb)
 
     hdiag = numpy.empty(na*nb)
-    jdiag = numpy.asarray(numpy.einsum('iijj->ij',eri), order='C')
-    kdiag = numpy.asarray(numpy.einsum('ijji->ij',eri), order='C')
     c_h1e = h1e.ctypes.data_as(ctypes.c_void_p)
     c_jdiag = jdiag.ctypes.data_as(ctypes.c_void_p)
     c_kdiag = kdiag.ctypes.data_as(ctypes.c_void_p)
