@@ -1405,7 +1405,6 @@ def make_rdm1_eigenvectors(adc, L, R):
     R1 = R1.reshape(nocc,nvir)
     L2 = L2.reshape(nocc,nocc,nvir,nvir)
     R2 = R2.reshape(nocc,nocc,nvir,nvir)
-    ncore = nocc
 ############# block- ij
     ### 000 ###
     rdm1[:nocc, :nocc] -= einsum('Ja,Ia->IJ', L1, R1, optimize = einsum_type)

@@ -807,7 +807,6 @@ def make_rdm1_eigenvectors(adc, L, R):
     einsum = lib.einsum
     nocc = adc._nocc
     nvir = adc._nvir
-    ncore = nocc
     nmo = nocc + nvir
     n_singles = nvir
     n_doubles = nocc * nvir * nvir

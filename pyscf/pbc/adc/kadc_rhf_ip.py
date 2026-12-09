@@ -1077,17 +1077,23 @@ def make_rdm1_eigenvectors(adc, L, R, kshift):
         for kj in range(nkpts):
             kb = kshift
             ka = kconserv[ki, kb, kj]
-            rdm1[kb][nocc:, :nocc] += einsum('aij,I,ijAa->AI', R2[ka][ki], L1, t1_ccee[ki][kj][kb].conj(), optimize=True)
-            rdm1[kb][nocc:, :nocc] -= 2 * einsum('aij,I,ijaA->AI', R2[ka][ki], L1, t1_ccee[ki][kj][ka].conj(), optimize=True)
+            rdm1[kb][nocc:, :nocc] += einsum(
+                'aij,I,ijAa->AI', R2[ka][ki], L1, t1_ccee[ki][kj][kb].conj(), optimize=True)
+            rdm1[kb][nocc:, :nocc] -= 2 * einsum(
+                'aij,I,ijaA->AI', R2[ka][ki], L1, t1_ccee[ki][kj][ka].conj(), optimize=True)
     for ka in range(nkpts):
         ki = kshift
         kj = kconserv[ka, ki, kshift]
         for kl in range(nkpts):
             km = kl
-            rdm1[kl][nocc:, :nocc] -= 2 * einsum('aij,i,IjAa->AI', R2[ka][ki], L1, t1_ccee[kl][kj][km].conj(), optimize=True)
-            rdm1[kl][nocc:, :nocc] += 1 * einsum('aij,i,IjaA->AI', R2[ka][ki], L1, t1_ccee[kl][kj][ka].conj(), optimize=True)
-            rdm1[kl][nocc:, :nocc] += 4 * einsum('aij,j,IiAa->AI', R2[ka][kj], L1, t1_ccee[kl][kj][km].conj(), optimize=True)
-            rdm1[kl][nocc:, :nocc] -= 2 * einsum('aij,j,IiaA->AI', R2[ka][kj], L1, t1_ccee[kl][kj][ka].conj(), optimize=True)
+            rdm1[kl][nocc:, :nocc] -= 2 * einsum(
+                'aij,i,IjAa->AI', R2[ka][ki], L1, t1_ccee[kl][kj][km].conj(), optimize=True)
+            rdm1[kl][nocc:, :nocc] += 1 * einsum(
+                'aij,i,IjaA->AI', R2[ka][ki], L1, t1_ccee[kl][kj][ka].conj(), optimize=True)
+            rdm1[kl][nocc:, :nocc] += 4 * einsum(
+                'aij,j,IiAa->AI', R2[ka][kj], L1, t1_ccee[kl][kj][km].conj(), optimize=True)
+            rdm1[kl][nocc:, :nocc] -= 2 * einsum(
+                'aij,j,IiaA->AI', R2[ka][kj], L1, t1_ccee[kl][kj][ka].conj(), optimize=True)
     for ka in range(nkpts):
         ki = kshift
         rdm1[ka][nocc:, :nocc] += 2 * einsum('i,AIi->AI', R1, L2[ka][ka], optimize=True)
