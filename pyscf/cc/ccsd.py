@@ -329,16 +329,19 @@ def _add_ovvv_(mycc, t1, t2, eris, fvv, t1new, t2new, fswap):
             eris_vovv = lib.unpack_tril(eris_vovv.reshape((p1-p0)*nocc,nvir_pair))
             eris_vovv = eris_vovv.reshape(p1-p0,nocc,nvir,nvir)
 
-            fvv += 2*numpy.einsum('kc,ckab->ab', t1[:,p0:p1], eris_vovv)
-            fvv[:,p0:p1] -= numpy.einsum('kc,bkca->ab', t1, eris_vovv)
+            fvv += 2*lib.einsum('kc,ckab->ab', t1[:,p0:p1], eris_vovv)
+            fvv[:,p0:p1] -= lib.einsum('kc,bkca->ab', t1, eris_vovv)
 
             if not mycc.direct:
-                vvvo = eris_vovv.transpose(0,2,3,1).copy()
-                for i in range(nocc):
-                    tau = t2[i,:,p0:p1] + numpy.einsum('a,jb->jab', t1[i,p0:p1], t1)
-                    tmp = lib.einsum('jcd,cdbk->jbk', tau, vvvo)
-                    t2new[i] -= lib.einsum('ka,jbk->jab', t1, tmp)
-                    tau = tmp = None
+                blk = p1 - p0
+                vvvo = numpy.ascontiguousarray(eris_vovv.transpose(0,2,3,1))
+                tau = t2[:,:,p0:p1].copy()
+                tau += t1[:,None,p0:p1,None] * t1[None,:,None,:]
+                tmp = lib.ddot(tau.reshape(nocc*nocc, blk*nvir),
+                               vvvo.reshape(blk*nvir, nvir*nocc))
+                tmp = tmp.reshape(nocc*nocc*nvir, nocc)
+                t2new -= lib.ddot(tmp, t1).reshape(nocc, nocc, nvir, nvir).transpose(0,1,3,2)
+                tau = tmp = vvvo = None
 
             wVOov[p0:p1] = lib.einsum('biac,jc->bija', eris_vovv, t1)
 
