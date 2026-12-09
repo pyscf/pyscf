@@ -294,10 +294,20 @@ def kernel_ms0(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     h2e = fci.absorb_h1e(h1e, eri, norb, nelec, .5)
     if hop is None:
         cpu0 = [logger.process_clock(), logger.perf_counter()]
-        def hop(c):
-            hc = fci.contract_2e(h2e, c.reshape(na,na), norb, nelec, link_index)
-            cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
-            return hc.ravel()
+        if (sym_idx is None and getattr(fci.contract_2e, '__func__', None) is FCISolver.contract_2e
+                and nelec[0] <= 2 and nelec[1] <= 2 and (nelec[0] + nelec[1]) >= 2
+                and norb >= 8 and h2e.dtype == numpy.float64
+                and (norb ** 4) * 16 < max_memory * 1e6):
+            _fast_hop = direct_spin1._make_low_nelec_hop(h2e, norb, nelec, spin0=True)
+            def hop(c):
+                hc = _fast_hop(c)
+                cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
+                return hc
+        else:
+            def hop(c):
+                hc = fci.contract_2e(h2e, c.reshape(na,na), norb, nelec, link_index)
+                cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
+                return hc.ravel()
 
     def init_guess():
         if callable(getattr(fci, 'get_init_guess', None)):

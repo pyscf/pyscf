@@ -604,6 +604,115 @@ def get_init_guess(norb, nelec, nroots, hdiag):
 # direct-CI driver
 ###############################################################
 
+
+def _make_low_nelec_hop(h2e, norb, nelec, spin0=False):
+    """Exact BLAS-3 Hamiltonian-vector product for low-electron systems (na<=2, nb<=2).
+
+    Reduces Knowles-Handy O(M^4 * ndet) scaling to O(M^4) for (1,1), O(M^5) for (2,1)/(1,2),
+    and O(M^6) for (2,2) while preserving machine-precision exactness.
+    """
+    M = norb
+    na_e, nb_e = nelec
+    eri_s1 = ao2mo.restore(1, h2e, M)
+    K = numpy.einsum('pqqi->pi', eri_s1)
+    eri_pr_qs = numpy.ascontiguousarray(eri_s1.transpose(0, 2, 1, 3).reshape(M * M, M * M))
+    del eri_s1
+
+    if na_e == 1 and nb_e == 1:
+        def _hop_real(c):
+            C = numpy.asarray(c, dtype=numpy.float64).reshape(M, M)
+            out = K @ C + C @ K.T
+            out += 2.0 * (eri_pr_qs @ C.ravel()).reshape(M, M)
+            if spin0:
+                out = lib.transpose_sum(out, inplace=True) * 0.5
+            return out.ravel()
+    else:
+        tril_j, tril_i = numpy.tril_indices(M, -1)
+        na = len(tril_i) if na_e == 2 else (M if na_e == 1 else 1)
+        nb = len(tril_i) if nb_e == 2 else (M if nb_e == 1 else 1)
+
+        if na_e == 2 and nb_e == 0:
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(na, 1)
+                C3 = numpy.zeros((M, M, 1), dtype=numpy.float64)
+                C3[tril_i, tril_j, :] = C
+                C3[tril_j, tril_i, :] = -C
+                T = (K @ C3.reshape(M, M)).reshape(M, M, 1)
+                T += (eri_pr_qs @ C3.reshape(M * M, 1)).reshape(M, M, 1)
+                return (T[tril_i, tril_j, :] - T[tril_j, tril_i, :]).ravel()
+        elif na_e == 0 and nb_e == 2:
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(1, nb)
+                C3 = numpy.zeros((M, M, 1), dtype=numpy.float64)
+                C3[tril_i, tril_j, 0] = C[0]
+                C3[tril_j, tril_i, 0] = -C[0]
+                T = (K @ C3.reshape(M, M)).reshape(M, M, 1)
+                T += (eri_pr_qs @ C3.reshape(M * M, 1)).reshape(M, M, 1)
+                return (T[tril_i, tril_j, 0] - T[tril_j, tril_i, 0]).ravel()
+        elif na_e == 2 and nb_e == 1:
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(na, M)
+                C3 = numpy.zeros((M, M, M), dtype=numpy.float64)
+                C3[tril_i, tril_j, :] = C
+                C3[tril_j, tril_i, :] = -C
+                T = (K @ C3.reshape(M, M * M)).reshape(M, M, M)
+                T += (eri_pr_qs @ C3.reshape(M * M, M)).reshape(M, M, M)
+                out = T[tril_i, tril_j, :] - T[tril_j, tril_i, :]
+                out += C @ K.T
+                C_ik_j = numpy.ascontiguousarray(C3.transpose(0, 2, 1)).reshape(M * M, M)
+                B = (eri_pr_qs @ C_ik_j).reshape(M, M, M)
+                out += 2.0 * (B[tril_i, :, tril_j] - B[tril_j, :, tril_i])
+                return out.ravel()
+        elif na_e == 1 and nb_e == 2:
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(M, nb).T
+                C3 = numpy.zeros((M, M, M), dtype=numpy.float64)
+                C3[tril_i, tril_j, :] = C
+                C3[tril_j, tril_i, :] = -C
+                T = (K @ C3.reshape(M, M * M)).reshape(M, M, M)
+                T += (eri_pr_qs @ C3.reshape(M * M, M)).reshape(M, M, M)
+                out = T[tril_i, tril_j, :] - T[tril_j, tril_i, :]
+                out += C @ K.T
+                C_ik_j = numpy.ascontiguousarray(C3.transpose(0, 2, 1)).reshape(M * M, M)
+                B = (eri_pr_qs @ C_ik_j).reshape(M, M, M)
+                out += 2.0 * (B[tril_i, :, tril_j] - B[tril_j, :, tril_i])
+                return out.T.ravel()
+        else:  # (2, 2)
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(na, nb)
+                C_ij_nb = numpy.zeros((M, M, nb), dtype=numpy.float64)
+                C_ij_nb[tril_i, tril_j, :] = C
+                C_ij_nb[tril_j, tril_i, :] = -C
+                T = (K @ C_ij_nb.reshape(M, M * nb)).reshape(M, M, nb)
+                T += (eri_pr_qs @ C_ij_nb.reshape(M * M, nb)).reshape(M, M, nb)
+                aa = T[tril_i, tril_j, :] - T[tril_j, tril_i, :]
+                if spin0:
+                    bb = aa.T
+                else:
+                    C_kl_na = numpy.zeros((M, M, na), dtype=numpy.float64)
+                    C_kl_na[tril_i, tril_j, :] = C.T
+                    C_kl_na[tril_j, tril_i, :] = -C.T
+                    T_b = (K @ C_kl_na.reshape(M, M * na)).reshape(M, M, na)
+                    T_b += (eri_pr_qs @ C_kl_na.reshape(M * M, na)).reshape(M, M, na)
+                    bb = (T_b[tril_i, tril_j, :] - T_b[tril_j, tril_i, :]).T
+                C4 = numpy.zeros((M, M, M, M), dtype=numpy.float64)
+                C4[:, :, tril_i, tril_j] = C_ij_nb
+                C4[:, :, tril_j, tril_i] = -C_ij_nb
+                C_ik_jl = numpy.ascontiguousarray(C4.transpose(0, 2, 1, 3)).reshape(M * M, M * M)
+                B = (eri_pr_qs @ C_ik_jl).reshape(M, M, M, M)
+                B_a = B[tril_i, :, tril_j, :] - B[tril_j, :, tril_i, :]
+                ab = B_a[:, tril_i, tril_j] - B_a[:, tril_j, tril_i]
+                out = aa + bb + 2.0 * ab
+                if spin0:
+                    out = lib.transpose_sum(out, inplace=True) * 0.5
+                return out.ravel()
+
+    def hop(c):
+        if numpy.iscomplexobj(c):
+            return _hop_real(c.real) + 1j * _hop_real(c.imag)
+        return _hop_real(c)
+    return hop
+
 def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
                tol=None, lindep=None, max_cycle=None, max_space=None,
                nroots=None, davidson_only=None, pspace_size=None, hop=None,
@@ -701,10 +810,20 @@ def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     h2e = fci.absorb_h1e(h1e, eri, norb, nelec, .5)
     if hop is None:
         cpu0 = [logger.process_clock(), logger.perf_counter()]
-        def hop(c):
-            hc = fci.contract_2e(h2e, c, norb, nelec, link_index)
-            cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
-            return hc.ravel()
+        if (sym_idx is None and getattr(fci.contract_2e, '__func__', None) is FCISolver.contract_2e
+                and nelec[0] <= 2 and nelec[1] <= 2 and (nelec[0] + nelec[1]) >= 2
+                and norb >= 8 and h2e.dtype == numpy.float64
+                and (norb ** 4) * 16 < max_memory * 1e6):
+            _fast_hop = _make_low_nelec_hop(h2e, norb, nelec, spin0=False)
+            def hop(c):
+                hc = _fast_hop(c)
+                cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
+                return hc
+        else:
+            def hop(c):
+                hc = fci.contract_2e(h2e, c, norb, nelec, link_index)
+                cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
+                return hc.ravel()
 
     def init_guess():
         if callable(getattr(fci, 'get_init_guess', None)):
