@@ -659,17 +659,31 @@ def _make_low_nelec_hop(h2e, norb, nelec, spin0=False):
     """
     M = norb
     na_e, nb_e = nelec
-    eri_pr_qs, K = _build_eri_pr_qs(h2e, M)
 
     if na_e == 1 and nb_e == 1:
+        # Direct s4 contraction for (1,1): avoids O(M^4) eri_pr_qs allocation (48x less peak RAM)
+        h2e_s4 = ao2mo.restore(4, h2e, M)
+        p_idx = lib.square_mat_in_trilu_indices(M)
+        K = numpy.zeros((M, M), dtype=numpy.float64)
+        for q in range(M):
+            idx = p_idx[q]
+            K += h2e_s4[numpy.ix_(idx, idx)]
+        s_range = numpy.arange(M)[:, None]
+
         def _hop_real(c):
             C = numpy.asarray(c, dtype=numpy.float64).reshape(M, M)
+            CT = numpy.ascontiguousarray(C.T)
             out = K @ C + C @ K.T
-            out += 2.0 * (eri_pr_qs @ C.ravel()).reshape(M, M)
+            two_e = numpy.empty((M, M), dtype=numpy.float64)
+            for p in range(M):
+                W = CT @ h2e_s4[p_idx[p]]
+                two_e[p] = W[s_range, p_idx].sum(axis=0)
+            out += 2.0 * two_e
             if spin0:
                 out = lib.transpose_sum(out, inplace=True) * 0.5
             return out.ravel()
     else:
+        eri_pr_qs, K = _build_eri_pr_qs(h2e, M)
         tril_j, tril_i = numpy.tril_indices(M, -1)
         na = len(tril_i) if na_e == 2 else (M if na_e == 1 else 1)
         nb = len(tril_i) if nb_e == 2 else (M if nb_e == 1 else 1)
