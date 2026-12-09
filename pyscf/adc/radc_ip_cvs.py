@@ -1042,7 +1042,6 @@ def make_rdm1_eigenvectors(adc, L, R):
     R2_evc = R[s2_evc:f2_evc].reshape(nvir,nval,ncvs)
 
     einsum_type = True
-    ncore = nocc
 ############# block- ij
     ### 000 ###
     rdm1[:ncvs, :ncvs] -= einsum('J,I->IJ', L1, R1, optimize = einsum_type)

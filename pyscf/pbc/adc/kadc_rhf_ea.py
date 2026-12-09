@@ -1305,15 +1305,21 @@ def make_rdm1_eigenvectors(adc, L, R, kshift):
         for ka in range(nkpts):
             kj = kshift
             kb = kconserv[ki, ka, kj]
-            rdm1[kj][nocc:, :nocc] -= 2 * einsum('iab,A,Iiab->AI', R2[ki][ka], L1, t1_ccee[kj][ki][ka].conj(), optimize=True)
-            rdm1[kj][nocc:, :nocc] += einsum('iab,A,Iiba->AI', R2[ki][ka], L1, t1_ccee[kj][ki][kb].conj(), optimize=True)
+            rdm1[kj][nocc:, :nocc] -= 2 * einsum(
+                'iab,A,Iiab->AI', R2[ki][ka], L1, t1_ccee[kj][ki][ka].conj(), optimize=True)
+            rdm1[kj][nocc:, :nocc] += einsum(
+                'iab,A,Iiba->AI', R2[ki][ka], L1, t1_ccee[kj][ki][kb].conj(), optimize=True)
         for kj in range(nkpts):
             ka = kshift
             kb = kconserv[kj, kj, ki]
-            rdm1[kj][nocc:, :nocc] += 4 * einsum('iab,a,IiAb->AI', R2[ki][ka], L1, t1_ccee[kj][ki][kj].conj(), optimize=True)
-            rdm1[kj][nocc:, :nocc] -= 2 * einsum('iab,a,IibA->AI', R2[ki][ka], L1, t1_ccee[kj][ki][kb].conj(), optimize=True)
-            rdm1[kj][nocc:, :nocc] -= 2 * einsum('iab,b,IiAa->AI', R2[ki][ka], L1, t1_ccee[kj][ki][kj].conj(), optimize=True)
-            rdm1[kj][nocc:, :nocc] += einsum('iab,b,IiaA->AI', R2[ki][ka], L1, t1_ccee[kj][ki][ka].conj(), optimize=True)
+            rdm1[kj][nocc:, :nocc] += 4 * einsum(
+                'iab,a,IiAb->AI', R2[ki][ka], L1, t1_ccee[kj][ki][kj].conj(), optimize=True)
+            rdm1[kj][nocc:, :nocc] -= 2 * einsum(
+                'iab,a,IibA->AI', R2[ki][ka], L1, t1_ccee[kj][ki][kb].conj(), optimize=True)
+            rdm1[kj][nocc:, :nocc] -= 2 * einsum(
+                'iab,b,IiAa->AI', R2[ki][ka], L1, t1_ccee[kj][ki][kj].conj(), optimize=True)
+            rdm1[kj][nocc:, :nocc] += einsum(
+                'iab,b,IiaA->AI', R2[ki][ka], L1, t1_ccee[kj][ki][ka].conj(), optimize=True)
 
     if adc.approx_trans_moments is False or adc.method == "adc(3)":
         ki = kshift
