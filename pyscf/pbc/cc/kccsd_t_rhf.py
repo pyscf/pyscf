@@ -24,6 +24,7 @@ import pyscf.pbc.cc.kccsd_rhf
 
 
 from itertools import combinations_with_replacement, permutations, product
+from math import prod
 from pyscf import lib
 from pyscf.cc import _ccsd
 from pyscf.lib import logger
@@ -309,7 +310,8 @@ def create_eris_vooo(ooov, nkpts, nocc, nvir, kconserv, out=None):
 def create_t3_eris(mycc, kconserv, eris, tmpfile=None):
     '''Create/transpose necessary eri integrals needed for fast read-in by CCSD(T).
 
-    If tmpfile is None, use a unique temporary file that is deleted on close.
+    If the arrays fit in memory and no filename is supplied, the file handle
+    is None. Otherwise, use the named file or a temporary file deleted on close.
     '''
     eris_vovv, eris_oovv, eris_ooov, t2 = eris
     nkpts = mycc.nkpts
@@ -317,40 +319,37 @@ def create_t3_eris(mycc, kconserv, eris, tmpfile=None):
     nmo = mycc.nmo
     nvir = nmo - nocc
 
-    nmo = nocc + nvir
-    feri_tmp = None
-    h5py_kwargs = {}
-    feri_tmp_filename = tmpfile
+    shapes = {
+        't2T': (nkpts, nkpts, nkpts, nvir, nvir, nocc, nocc),
+        'vvop': (nkpts, nkpts, nkpts, nvir, nvir, nocc, nmo),
+        'vooo_C': (nkpts, nkpts, nkpts, nvir, nocc, nocc, nocc),
+    }
     dtype = np.result_type(eris_vovv, eris_oovv, eris_ooov, t2)
-    # Each calculation needs its own file when no filename is supplied.
-    if tmpfile is None or not check_read_success(feri_tmp_filename):
-        feri_tmp = lib.H5TmpFile(feri_tmp_filename, 'w', **h5py_kwargs)
-        t2T_out = feri_tmp.create_dataset('t2T', (nkpts,nkpts,nkpts,nvir,nvir,nocc,nocc), dtype=dtype)
-        eris_vvop_out = feri_tmp.create_dataset('vvop', (nkpts,nkpts,nkpts,nvir,nvir,nocc,nmo), dtype=dtype)
-        eris_vooo_C_out = feri_tmp.create_dataset('vooo_C', (nkpts,nkpts,nkpts,nvir,nocc,nocc,nocc), dtype=dtype)
+    size_mb = sum(prod(shape) for shape in shapes.values()) * dtype.itemsize / 1e6
+    incore = size_mb < mycc.max_memory - lib.current_memory()[0]
+    feri_tmp = None
+    if tmpfile is None or not check_read_success(tmpfile):
+        if tmpfile is None and incore:
+            arrays = tuple(np.empty(shape, dtype=dtype) for shape in shapes.values())
+        else:
+            feri_tmp = lib.H5TmpFile(tmpfile, 'w')
+            arrays = tuple(feri_tmp.create_dataset(name, shape, dtype=dtype)
+                           for name, shape in shapes.items())
 
-        transpose_t2(t2, nkpts, nocc, nvir, kconserv, out=t2T_out)
-        create_eris_vvop(eris_vovv, eris_oovv, nkpts, nocc, nvir, kconserv, out=eris_vvop_out)
-        create_eris_vooo(eris_ooov, nkpts, nocc, nvir, kconserv, out=eris_vooo_C_out)
+        transpose_t2(t2, nkpts, nocc, nvir, kconserv, out=arrays[0])
+        create_eris_vvop(eris_vovv, eris_oovv, nkpts, nocc, nvir, kconserv, out=arrays[1])
+        create_eris_vooo(eris_ooov, nkpts, nocc, nvir, kconserv, out=arrays[2])
 
-        feri_tmp.attrs['completed'] = True
-        feri_tmp.flush()
+        if feri_tmp is not None:
+            feri_tmp.attrs['completed'] = True
+            feri_tmp.flush()
     else:
-        feri_tmp = lib.H5TmpFile(feri_tmp_filename, 'r', **h5py_kwargs)
+        feri_tmp = lib.H5TmpFile(tmpfile, 'r')
+        arrays = tuple(feri_tmp[name] for name in shapes)
 
-    t2T = feri_tmp['t2T']
-    eris_vvop = feri_tmp['vvop']
-    eris_vooo_C = feri_tmp['vooo_C']
-
-    mem_now = lib.current_memory()[0]
-    max_memory = max(0, mycc.max_memory - mem_now)
-    unit = nkpts**3 * (nvir**2 * nocc**2 + nvir**2 * nmo * nocc + nvir * nocc**3)
-    if (unit*16 < max_memory):  # Store all in memory
-        t2T = t2T[:]
-        eris_vvop = eris_vvop[:]
-        eris_vooo_C = eris_vooo_C[:]
-
-    return feri_tmp, t2T, eris_vvop, eris_vooo_C
+    if feri_tmp is not None and incore:
+        arrays = tuple(array[:] for array in arrays)
+    return (feri_tmp, *arrays)
 
 
 def _convert_to_int(kpt_indices):
