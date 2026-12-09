@@ -116,7 +116,12 @@ def _load_MOLOPT(basis_name, symb, basis_dir, optimize=False):
                     continue
                 if not in_block:
                     line = line.lstrip()
-                    if line.startswith(symb+' ') and basis_name in line:
+                    # Match whole names: an explicit -q1 must not match -q14.
+                    # A name without -qN may match its -qN variants, using the
+                    # first matching entry in the database as before.
+                    if (line.startswith(symb+' ') and
+                        any(name == basis_name or name.startswith(basis_name+'-q')
+                            for name in line.split()[1:])):
                         data.append(line)
                         in_block = True
                     continue

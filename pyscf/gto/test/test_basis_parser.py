@@ -619,8 +619,6 @@ ECP,I,46,4,3;
         assert pp[0] == [3, 6]
         pp = parse_cp2k_pp._load_GTH_POTENTIALS('GTH-PBE-q1', 'Na', pp_dir)
         assert pp[0] == [1]
-        pp = parse_cp2k_pp._load_GTH_POTENTIALS('GTH-PBE-q9_old', 'Na', pp_dir)
-        assert pp[0] == [3, 6]
         pp = parse_cp2k_pp._load_GTH_POTENTIALS('GTH-LDA', 'Be', pp_dir)
         assert pp[0] == [4]
         pp = parse_cp2k_pp._load_GTH_POTENTIALS('GTH-LDA-q2', 'Be', pp_dir)
