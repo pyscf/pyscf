@@ -215,13 +215,23 @@ def absorb_h1e(h1e, eri, norb, nelec, fac=1):
 
     if not isinstance(nelec, (int, numpy.number)):
         nelec = sum(nelec)
-    h2e = ao2mo.restore(1, eri.copy(), norb)
-    f1e = h1e - numpy.einsum('jiik->jk', h2e) * .5
-    f1e = f1e * (1./(nelec+1e-100))
-    for k in range(norb):
-        h2e[k,k,:,:] += f1e
-        h2e[:,:,k,k] += f1e
-    return ao2mo.restore(4, h2e, norb) * fac
+    h2e_s4 = ao2mo.restore(4, eri, norb)
+    if numpy.shares_memory(h2e_s4, eri):
+        h2e_s4 = h2e_s4.copy()
+    # Compute K[j,k] = sum_i (ji|ik) directly in s4 without unpacking M^4
+    tril2sq = lib.square_mat_in_trilu_indices(norb)
+    K = numpy.zeros((norb, norb), dtype=h2e_s4.dtype)
+    for i in range(norb):
+        idx = tril2sq[i]
+        K += h2e_s4[numpy.ix_(idx, idx)]
+    f1e = (h1e - K * .5) * (1. / (nelec + 1e-100))
+    f1e_tril = lib.pack_tril(f1e)
+    diag_pair = numpy.arange(norb) * (numpy.arange(norb) + 3) // 2
+    h2e_s4[diag_pair, :] += f1e_tril[None, :]
+    h2e_s4[:, diag_pair] += f1e_tril[:, None]
+    if fac != 1:
+        h2e_s4 *= fac
+    return h2e_s4
 
 def pspace(h1e, eri, norb, nelec, hdiag=None, np=400):
     '''pspace Hamiltonian to improve Davidson preconditioner. See, CPL, 169, 463
