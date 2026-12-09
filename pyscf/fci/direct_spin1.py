@@ -605,6 +605,24 @@ def get_init_guess(norb, nelec, nroots, hdiag):
 ###############################################################
 
 
+def _build_eri_pr_qs(h2e, M):
+    """Build eri_pr_qs[p*M+r, q*M+s] = h2e[pq, rs] and K[p, s] = sum_q h2e[pq, qs]
+    in blocks from s4 h2e to avoid allocating a full (M, M, M, M) intermediate.
+    """
+    h2e_s4 = ao2mo.restore(4, h2e, M)
+    eri_pr_qs = numpy.empty((M * M, M * M), dtype=numpy.float64)
+    K = numpy.empty((M, M), dtype=numpy.float64)
+    p_idx = lib.square_mat_in_trilu_indices(M)
+    blk = max(1, min(M, 8))
+    for p0 in range(0, M, blk):
+        p1 = min(M, p0 + blk)
+        sub_s2 = h2e_s4[p_idx[p0:p1].ravel()]
+        sub = lib.unpack_tril(sub_s2).reshape(p1 - p0, M, M, M)
+        K[p0:p1] = numpy.einsum('pqqs->ps', sub)
+        eri_pr_qs[p0 * M:p1 * M] = sub.transpose(0, 2, 1, 3).reshape((p1 - p0) * M, M * M)
+    return eri_pr_qs, K
+
+
 def _make_low_nelec_hop(h2e, norb, nelec, spin0=False):
     """Exact BLAS-3 Hamiltonian-vector product for low-electron systems (na<=2, nb<=2).
 
@@ -613,10 +631,7 @@ def _make_low_nelec_hop(h2e, norb, nelec, spin0=False):
     """
     M = norb
     na_e, nb_e = nelec
-    eri_s1 = ao2mo.restore(1, h2e, M)
-    K = numpy.einsum('pqqi->pi', eri_s1)
-    eri_pr_qs = numpy.ascontiguousarray(eri_s1.transpose(0, 2, 1, 3).reshape(M * M, M * M))
-    del eri_s1
+    eri_pr_qs, K = _build_eri_pr_qs(h2e, M)
 
     if na_e == 1 and nb_e == 1:
         def _hop_real(c):
@@ -678,28 +693,39 @@ def _make_low_nelec_hop(h2e, norb, nelec, spin0=False):
                 out += 2.0 * (B[tril_i, :, tril_j] - B[tril_j, :, tril_i])
                 return out.T.ravel()
         else:  # (2, 2)
+            # Precompute antisymmetrized same-spin 2e matrix H_aa[(p<r), (i<j)] (na x na)
+            # Cuts same-spin GEMM FLOPs by 4x and avoids temporary (M, M, nb) 2e buffer
+            idx_ij = tril_i * M + tril_j
+            idx_ji = tril_j * M + tril_i
+            H_aa = 2.0 * (eri_pr_qs[numpy.ix_(idx_ij, idx_ij)] - eri_pr_qs[numpy.ix_(idx_ij, idx_ji)])
+            # Reusable (M, M, M, M) workspace for C_ik_jl to eliminate per-iter allocation
+            C_ik_jl = numpy.empty((M, M, M, M), dtype=numpy.float64)
+
             def _hop_real(c):
                 C = numpy.asarray(c, dtype=numpy.float64).reshape(na, nb)
                 C_ij_nb = numpy.zeros((M, M, nb), dtype=numpy.float64)
                 C_ij_nb[tril_i, tril_j, :] = C
                 C_ij_nb[tril_j, tril_i, :] = -C
-                T = (K @ C_ij_nb.reshape(M, M * nb)).reshape(M, M, nb)
-                T += (eri_pr_qs @ C_ij_nb.reshape(M * M, nb)).reshape(M, M, nb)
-                aa = T[tril_i, tril_j, :] - T[tril_j, tril_i, :]
+
+                # alpha-alpha: 1-body K + 2-body antisymmetrized H_aa
+                KC = (K @ C_ij_nb.reshape(M, M * nb)).reshape(M, M, nb)
+                aa = (KC[tril_i, tril_j, :] - KC[tril_j, tril_i, :]) + (H_aa @ C)
+
+                # beta-beta
                 if spin0:
                     bb = aa.T
                 else:
                     C_kl_na = numpy.zeros((M, M, na), dtype=numpy.float64)
                     C_kl_na[tril_i, tril_j, :] = C.T
                     C_kl_na[tril_j, tril_i, :] = -C.T
-                    T_b = (K @ C_kl_na.reshape(M, M * na)).reshape(M, M, na)
-                    T_b += (eri_pr_qs @ C_kl_na.reshape(M * M, na)).reshape(M, M, na)
-                    bb = (T_b[tril_i, tril_j, :] - T_b[tril_j, tril_i, :]).T
-                C4 = numpy.zeros((M, M, M, M), dtype=numpy.float64)
-                C4[:, :, tril_i, tril_j] = C_ij_nb
-                C4[:, :, tril_j, tril_i] = -C_ij_nb
-                C_ik_jl = numpy.ascontiguousarray(C4.transpose(0, 2, 1, 3)).reshape(M * M, M * M)
-                B = (eri_pr_qs @ C_ik_jl).reshape(M, M, M, M)
+                    KC_b = (K @ C_kl_na.reshape(M, M * na)).reshape(M, M, na)
+                    bb = (KC_b[tril_i, tril_j, :] - KC_b[tril_j, tril_i, :]).T + (C @ H_aa.T)
+
+                # alpha-beta + beta-alpha: scatter directly into C_ik_jl[i, k, j, l] without C4 copy
+                C_ik_jl.fill(0.0)
+                C_ik_jl[:, tril_i, :, tril_j] = C_ij_nb.transpose(2, 0, 1)
+                C_ik_jl[:, tril_j, :, tril_i] = -C_ij_nb.transpose(2, 0, 1)
+                B = (eri_pr_qs @ C_ik_jl.reshape(M * M, M * M)).reshape(M, M, M, M)
                 B_a = B[tril_i, :, tril_j, :] - B[tril_j, :, tril_i, :]
                 ab = B_a[:, tril_i, tril_j] - B_a[:, tril_j, tril_i]
                 out = aa + bb + 2.0 * ab
