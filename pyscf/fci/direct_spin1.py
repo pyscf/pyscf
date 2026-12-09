@@ -726,8 +726,11 @@ def _make_low_nelec_hop(h2e, norb, nelec, spin0=False):
             idx_ij = tril_i * M + tril_j
             idx_ji = tril_j * M + tril_i
             H_aa = 2.0 * (eri_pr_qs[numpy.ix_(idx_ij, idx_ij)] - eri_pr_qs[numpy.ix_(idx_ij, idx_ji)])
-            # Reusable (M, M, M, M) workspace for C_ik_jl to eliminate per-iter allocation
+            # Reusable (M, M, M, M) workspaces to eliminate per-iter allocations
             C_ik_jl = numpy.empty((M, M, M, M), dtype=numpy.float64)
+            if spin0:
+                ti_le, tj_le = numpy.triu_indices(M)
+                npair_le = len(ti_le)
 
             def _hop_real(c):
                 C = numpy.asarray(c, dtype=numpy.float64).reshape(na, nb)
@@ -749,11 +752,19 @@ def _make_low_nelec_hop(h2e, norb, nelec, spin0=False):
                     KC_b = (K @ C_kl_na.reshape(M, M * na)).reshape(M, M, na)
                     bb = (KC_b[tril_i, tril_j, :] - KC_b[tril_j, tril_i, :]).T + (C @ H_aa.T)
 
-                # alpha-beta + beta-alpha: scatter directly into C_ik_jl[i, k, j, l] without C4 copy
+                # alpha-beta + beta-alpha: scatter directly into C_ik_jl[i, k, j, l]
                 C_ik_jl.fill(0.0)
                 C_ik_jl[:, tril_i, :, tril_j] = C_ij_nb.transpose(2, 0, 1)
                 C_ik_jl[:, tril_j, :, tril_i] = -C_ij_nb.transpose(2, 0, 1)
-                B = (eri_pr_qs @ C_ik_jl.reshape(M * M, M * M)).reshape(M, M, M, M)
+                if spin0:
+                    # Exploit B[p,q,j,l] = B[q,p,l,j] for symmetric C to halve DGEMM columns
+                    C_ik_half = C_ik_jl[:, :, ti_le, tj_le].reshape(M * M, npair_le)
+                    B_half = (eri_pr_qs @ C_ik_half).reshape(M, M, npair_le)
+                    C_ik_jl[:, :, ti_le, tj_le] = B_half
+                    C_ik_jl[:, :, tj_le, ti_le] = B_half.transpose(1, 0, 2)
+                    B = C_ik_jl
+                else:
+                    B = (eri_pr_qs @ C_ik_jl.reshape(M * M, M * M)).reshape(M, M, M, M)
                 B_a = B[tril_i, :, tril_j, :] - B[tril_j, :, tril_i, :]
                 ab = B_a[:, tril_i, tril_j] - B_a[:, tril_j, tril_i]
                 out = aa + bb + 2.0 * ab
