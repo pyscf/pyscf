@@ -84,6 +84,20 @@ class KnownValues(unittest.TestCase):
         self.mf = scf.KRHF(cell, cell.make_kpts([2, 1, 1]), exxdiv=None)
         self.mf = self.mf.density_fit(auxbasis='weigend').run(conv_tol=1e-11)
 
+    def transition_momentum(self, dm):
+        p_ao = np.asarray(self.mf.cell.pbc_intor(
+            'int1e_ipovlp', comp=3, hermi=0, kpts=self.mf.kpts))
+        c = np.asarray(self.mf.mo_coeff)
+        p_mo = np.einsum('kpi,kxpq,kqj->kxij', c.conj(), p_ao, c)
+        return np.einsum('kxij,kij->kx', p_mo, dm)
+
+    def transition_dipole(self, dm):
+        r_ao = np.asarray(self.mf.cell.pbc_intor(
+            'int1e_r', comp=3, hermi=0, kpts=self.mf.kpts))
+        c = np.asarray(self.mf.mo_coeff)
+        r_mo = np.einsum('kpi,kxpq,kqj->kxij', c.conj(), r_ao, c)
+        return np.einsum('kxij,kij->kx', r_mo, dm)
+
     def check_density(self, method, excitation):
         self.make_small_reference()
         obj = adc.KRADC(self.mf)
@@ -99,14 +113,61 @@ class KnownValues(unittest.TestCase):
         excited = obj._adc_es
         vector = excited.renormalize_eigenvectors(0, np.asarray(excited.U[0]).T.copy(), 1)[:, 0]
         module = kadc_rhf_ea if excitation == 'ea' else kadc_rhf_ip
-        ref = module.make_rdm1_eigenvectors_slow(excited, vector, vector, 0)
+        ref = module.make_rdm1_eigenvectors(excited, vector, vector, 0)
         np.testing.assert_allclose(dm, ref, atol=1e-10)
+
+    def check_transition_density(self, excitation):
+        self.make_small_reference()
+        obj = adc.KRADC(self.mf)
+        obj.method, obj.method_type = 'adc(2)-x', excitation
+        obj.approx_trans_moments = False
+        obj.kernel(nroots=3, kptlist=[0])
+        excited = obj._adc_es
+        module = kadc_rhf_ea if excitation == 'ea' else kadc_rhf_ip
+        U = excited.renormalize_eigenvectors(0, np.asarray(excited.U[0]).T.copy(), 3)
+        vector = U[:, 0]
+        diagonal = module.make_rdm1_eigenvectors(excited, vector, vector, 0)
+        reference = module.make_rdm1_symm_eigenvectors(excited, vector, vector, 0, False)
+        np.testing.assert_allclose(diagonal, reference, atol=1e-10)
+        strength = interference = 0.0
+        for i in range(3):
+            for j in range(i + 1, 3):
+                gij = module.make_rdm1_eigenvectors(excited, U[:, i], U[:, j], 0)
+                gji = module.make_rdm1_eigenvectors(excited, U[:, j], U[:, i], 0)
+                self.assertTrue(np.issubdtype(gij.dtype, np.complexfloating))
+                np.testing.assert_allclose(gji, gij.conj().transpose(0, 2, 1), atol=1e-12)
+                pij = self.transition_momentum(gij)
+                pji = self.transition_momentum(gji)
+                np.testing.assert_allclose(pji, -pij.conj(), atol=1e-10)
+                mu = self.transition_dipole(gij)
+                strength += np.vdot(mu, mu).real
+                interference += np.vdot(mu, pij).real
+                trace = np.trace(gij, axis1=1, axis2=2).sum()
+                self.assertAlmostEqual(trace.real, 0, 10)
+                self.assertAlmostEqual(trace.imag, 0, 10)
+        return strength, interference
 
     def test_ip_adc2(self):
         self.check_density('adc(2)', 'ip')
 
     def test_ea_adc2(self):
         self.check_density('adc(2)', 'ea')
+
+    def test_ip_adc2x(self):
+        self.check_density('adc(2)-x', 'ip')
+
+    def test_ea_adc2x(self):
+        self.check_density('adc(2)-x', 'ea')
+
+    def test_ip_transition_adc2x_complex(self):
+        strength, interference = self.check_transition_density('ip')
+        self.assertAlmostEqual(strength, 1.497506145, 6)
+        self.assertAlmostEqual(interference, -0.481997801, 6)
+
+    def test_ea_transition_adc2x_complex(self):
+        strength, interference = self.check_transition_density('ea')
+        self.assertAlmostEqual(strength, 1.537731108, 6)
+        self.assertAlmostEqual(interference, -0.511439002, 6)
 
     def test_ip_adc3(self):
         self.check_density('adc(3)', 'ip')

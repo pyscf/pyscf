@@ -114,9 +114,9 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(p[2], 0.00000030441505, 6)
 
         dm1_exc = np.array(myadc.make_rdm1())
-        self.assertAlmostEqual(rdms_test(dm1_exc[0]), 34.73228837943413, 6)
-        self.assertAlmostEqual(rdms_test(dm1_exc[1]), 34.73668157654031, 6)
-        self.assertAlmostEqual(rdms_test(dm1_exc[2]), 36.30183742761254, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[0]), 34.819176337878879, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[1]), 34.823484459117353, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[2]), 36.301837453054638, 6)
 
 if __name__ == "__main__":
     print("IP calculations for different RADC methods for nitrogen molecule")
