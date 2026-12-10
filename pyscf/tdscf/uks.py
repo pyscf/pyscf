@@ -90,7 +90,7 @@ class CasidaTDDFT(TDDFT, TDA):
         hdiag = e_ia.ravel() ** 2
 
         # Freeze excitations, not the ground-state density of the XC kernel.
-        vresp = self.gen_response(mf.mo_coeff, mf.mo_occ, hermi=1)
+        vresp = self.gen_response(hermi=1)
 
         def vind(zs):
             nz = len(zs)
