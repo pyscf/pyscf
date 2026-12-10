@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 '''
-IP/EA-RADC 1RDM dipole moment calculations for water
+IP/EA/EE-RADC 1RDM state and transition dipole moment calculations for water
 '''
 
 from pyscf import gto, scf, adc
@@ -28,6 +28,12 @@ mf.verbose = 0
 mf.conv_tol = 1e-12
 mf.kernel()
 
+radc_modules = {
+    'ip': adc.radc_ip,
+    'ea': adc.radc_ea,
+    'ee': adc.radc_ee,
+}
+
 #DIPOLE MOMENT INTEGRALS
 def get_dip_moments(adc_var):
     m_name = adc_var.method
@@ -45,21 +51,21 @@ def get_dip_moments(adc_var):
     dip_ints = -adc_var.mol.intor('int1e_r', comp = 3)
 
     for i in range(dip_ints.shape[0]):
-        dip_ints[i] = np.dot(mf.mo_coeff.T, np.dot(dip_ints[i], mf.mo_coeff))
+        dip_ints[i] = np.dot(adc_var.mo_coeff.T, np.dot(dip_ints[i], adc_var.mo_coeff))
 
     #NUCLEAR
     print('Attaining nuclear charges and coordinates...')
-    charges = myadc.mol.atom_charges()
-    coords  = myadc.mol.atom_coords()
+    charges = adc_var.mol.atom_charges()
+    coords  = adc_var.mol.atom_coords()
     nucl_dip = lib.einsum('i,ix->x', charges, coords)
 
     #Calculate GS/REF 1RDM
     print('Calculating Reference 1RDM...')
-    rdm1_ref = myadc.make_ref_rdm1()
+    rdm1_ref = adc_var.make_ref_rdm1()
 
-    #Calculate EXCITED STATE 1RDM
+    #Calculate EXCITED STATE 1RDM using make_rdm1()
     print('Calculating Excited State 1RDM...')
-    rdm1_exc = myadc.make_rdm1()
+    rdm1_exc = adc_var.make_rdm1()
 
     #REF 1RDM CONT
     ref_dip = lib.einsum("xqr,qr->x", dip_ints, rdm1_ref) + nucl_dip
@@ -80,6 +86,33 @@ def get_dip_moments(adc_var):
         print(f"    X: {exc_dip[r][0]:10.3e}")
         print(f"    Y: {exc_dip[r][1]:10.3e}")
         print(f"    Z: {exc_dip[r][2]:10.3e}")
+
+    #Calculate single-state 1RDM using symmetric eigenvector routine (L = R)
+    mod = radc_modules[m_type]
+    adc_es = adc_var._adc_es
+    U = adc_es.renormalize_eigenvectors(adc_es.U.shape[1])
+    rdm1_symm = mod.make_rdm1_symm_eigenvectors(adc_es, U[:, 0], U[:, 0])
+    symm_dip = lib.einsum("xqr,qr->x", dip_ints, rdm1_symm) + nucl_dip
+    print(hline)
+    print("Root 0 dipole moment via symm 1RDM (a.u.):")
+    print(f"    X: {symm_dip[0]:10.3e}")
+    print(f"    Y: {symm_dip[1]:10.3e}")
+    print(f"    Z: {symm_dip[2]:10.3e}")
+
+    #Calculate transition 1RDMs using general eigenvector routine (L != R)
+    if U.shape[1] > 1:
+        print(hline)
+        for i in range(U.shape[1]):
+            for j in range(i + 1, U.shape[1]):
+                tdm1 = mod.make_rdm1_eigenvectors(adc_es, U[:, i], U[:, j])
+                trans_dip = lib.einsum("xqr,qr->x", dip_ints, tdm1)
+                osc_str = (2.0 / 3.0) * (adc_es.E[j] - adc_es.E[i]) * np.dot(trans_dip, trans_dip)
+                print(f"Transition {i} -> {j} dipole moment (a.u.) | "
+                      f"Osc. strength = {osc_str:10.3e}:")
+                print(f"    X: {trans_dip[0]:10.3e}")
+                print(f"    Y: {trans_dip[1]:10.3e}")
+                print(f"    Z: {trans_dip[2]:10.3e}")
+
     print(hline)
     print('*'*len(header))
     print()

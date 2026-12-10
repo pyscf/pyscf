@@ -938,14 +938,15 @@ def make_rdm1(adc, root=None, kptlist=None, K_idx=None, if_ss=False):
         U = adc.renormalize_eigenvectors(kshift, U, adc.U.shape[1])
         rdm1_k = []
         for i in root[kpt]:
-            rdm1_k.append(make_rdm1_eigenvectors(adc, U[:, i], U[:, i], kshift, if_ss))
+            rdm1_k.append(make_rdm1_symm_eigenvectors(adc, U[:, i], U[:, i], kshift, if_ss))
         rdm1_k = np.stack(rdm1_k, axis=0)
         rdm1.append(rdm1_k)
     cput0 = log.timer_debug1("completed OPDM calculation", *cput0)
     return rdm1
 
 
-def make_rdm1_eigenvectors_slow(adc, L, R, kshift):
+def make_rdm1_eigenvectors(adc, L, R, kshift):
+    """Return <L|p^dag q|R> for arbitrary complex L and R."""
 
     L = np.array(L).ravel().conj()
     R = np.array(R).ravel()
@@ -1073,7 +1074,30 @@ def make_rdm1_eigenvectors_slow(adc, L, R, kshift):
 
 # block- ai
     for ki in range(nkpts):
-        rdm1[ki][nocc:, :nocc] = rdm1[ki][:nocc, nocc:].conj().T
+        for kj in range(nkpts):
+            kb = kshift
+            ka = kconserv[ki, kb, kj]
+            rdm1[kb][nocc:, :nocc] += einsum(
+                'aij,I,ijAa->AI', R2[ka][ki], L1, t1_ccee[ki][kj][kb].conj(), optimize=True)
+            rdm1[kb][nocc:, :nocc] -= 2 * einsum(
+                'aij,I,ijaA->AI', R2[ka][ki], L1, t1_ccee[ki][kj][ka].conj(), optimize=True)
+    for ka in range(nkpts):
+        ki = kshift
+        kj = kconserv[ka, ki, kshift]
+        for kl in range(nkpts):
+            km = kl
+            rdm1[kl][nocc:, :nocc] -= 2 * einsum(
+                'aij,i,IjAa->AI', R2[ka][ki], L1, t1_ccee[kl][kj][km].conj(), optimize=True)
+            rdm1[kl][nocc:, :nocc] += 1 * einsum(
+                'aij,i,IjaA->AI', R2[ka][ki], L1, t1_ccee[kl][kj][ka].conj(), optimize=True)
+            rdm1[kl][nocc:, :nocc] += 4 * einsum(
+                'aij,j,IiAa->AI', R2[ka][kj], L1, t1_ccee[kl][kj][km].conj(), optimize=True)
+            rdm1[kl][nocc:, :nocc] -= 2 * einsum(
+                'aij,j,IiaA->AI', R2[ka][kj], L1, t1_ccee[kl][kj][ka].conj(), optimize=True)
+    for ka in range(nkpts):
+        ki = kshift
+        rdm1[ka][nocc:, :nocc] += 2 * einsum('i,AIi->AI', R1, L2[ka][ka], optimize=True)
+        rdm1[ka][nocc:, :nocc] -= einsum('i,AiI->AI', R1, L2[ka][ki], optimize=True)
 
     if adc.approx_trans_moments is False or adc.method == "adc(3)":
         ki = kshift
@@ -1081,13 +1105,15 @@ def make_rdm1_eigenvectors_slow(adc, L, R, kshift):
         rdm1[ki][:nocc, nocc:] -= einsum('i,I,iA->IA', L1, R1, t2_ce[ki], optimize=True)
         for ki in range(nkpts):
             rdm1[ki][:nocc, nocc:] += 2 * einsum('i,i,IA->IA', L1, R1, t2_ce[ki], optimize=True)
+        ki = kshift
         ### block- ai ###
-            rdm1[ki][nocc:, :nocc] = rdm1[ki][:nocc, nocc:].conj().T
-
+        rdm1[ki][nocc:, :nocc] -= einsum('i,I,iA->AI', R1, L1, t2_ce[ki].conj(), optimize=True)
+        for ki in range(nkpts):
+            rdm1[ki][nocc:, :nocc] += 2 * einsum('i,i,IA->AI', R1, L1, t2_ce[ki].conj(), optimize=True)
     return rdm1
 
 
-def make_rdm1_eigenvectors(adc, L, R, kshift, if_ss):
+def make_rdm1_symm_eigenvectors(adc, L, R, kshift, if_ss):
 
     L = np.array(L).ravel().conj()
     R = np.array(R).ravel()
