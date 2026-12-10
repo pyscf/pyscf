@@ -46,6 +46,13 @@ GROUP_BOUNDARY_PENALTY = 4.2
 ALIGNMENT_UNIT = 8
 NELEC_ERROR_TOL = getattr(__config__, 'dft_rks_prune_error_tol', 0.02)
 
+# Grid points whose Becke partition weight is below this cutoff are discarded in
+# Grids.build().  The Becke weight is the dimensionless partition factor in
+# [0, 1] which multiplies the atomic quadrature weight, hence the cutoff does
+# not depend on the size of the quadrature.  Set to 0 to disable the screening.
+BECKE_WEIGHT_CUTOFF = getattr(__config__, 'dft_gen_grid_becke_weight_cutoff',
+                              numpy.finfo(numpy.float64).eps)
+
 # SG0
 # S. Chien and P. Gill,  J. Comput. Chem. 27 (2006) 730-739.
 
@@ -526,6 +533,12 @@ class Grids(lib.StreamObject):
             | gen_grid.treutler_prune
             | None : to switch off grid pruning
 
+        becke_weight_cutoff : float
+            Grid points whose Becke partition weight (the dimensionless factor
+            in [0, 1] relating weights to quadrature_weights) falls below this
+            cutoff are discarded, since they integrate to nothing.  The default
+            is the double-precision epsilon.  Set to 0 to keep all points.
+
         symmetry : bool
             whether to symmetrize mesh grids (TODO)
 
@@ -573,12 +586,13 @@ class Grids(lib.StreamObject):
 
     alignment = ALIGNMENT_UNIT
     cutoff = CUTOFF
+    becke_weight_cutoff = BECKE_WEIGHT_CUTOFF
 
     _keys = {
         'atomic_radii', 'radii_adjust', 'radi_method', 'becke_scheme',
-        'prune', 'level', 'alignment', 'cutoff', 'mol', 'symmetry',
-        'atom_grid', 'non0tab', 'screen_index', 'coords', 'weights',
-        'atm_idx', 'quadrature_weights',
+        'prune', 'level', 'alignment', 'cutoff', 'becke_weight_cutoff',
+        'mol', 'symmetry', 'atom_grid', 'non0tab', 'screen_index',
+        'coords', 'weights', 'atm_idx', 'quadrature_weights',
     }
 
     def __init__(self, mol):
@@ -633,6 +647,40 @@ class Grids(lib.StreamObject):
         self.atm_idx = self.atm_idx[idx]
         self.quadrature_weights = self.quadrature_weights[idx]
 
+    def _screen_becke_weights(self):
+        '''Discard grid points with a negligible Becke partition weight.
+
+        The Becke partition weight is the dimensionless factor in [0, 1] which
+        relates the total grid weight to the atomic quadrature weight,
+
+            weights = becke_weight * quadrature_weights
+
+        Points for which it underflows integrate to nothing, but still cost a
+        full evaluation of the AOs and of the functional.
+
+        Screening on the partition factor rather than on ``weights`` keeps the
+        criterion independent of the size of the quadrature: refining the grid
+        makes every quadrature weight smaller, but leaves the partition factor
+        alone.  It is also sign-safe.  Some Lebedev rules have negative
+        quadrature weights (issue #3713), so a test on ``weights`` itself would
+        discard points that carry a perfectly good, merely negative, weight.
+        '''
+        cutoff = self.becke_weight_cutoff
+        if not cutoff > 0:
+            return self
+        # becke_weight >= cutoff, evaluated without dividing so that a
+        # vanishing quadrature weight cannot produce a NaN.  Points with a
+        # quadrature weight of exactly zero carry no weight at all and are
+        # dropped as well.
+        qw = abs(self.quadrature_weights)
+        mask = (abs(self.weights) >= cutoff * qw) & (qw > 0)
+        ndrop = mask.size - numpy.count_nonzero(mask)
+        if ndrop > 0:
+            logger.debug(self, 'Discarded %d of %d grids with Becke weight < %g',
+                         ndrop, mask.size, cutoff)
+            self._select_grids(mask)
+        return self
+
     def _add_padding(self):
         if self.alignment > 1:
             padding = _padding_size(self.size, self.alignment)
@@ -663,6 +711,8 @@ class Grids(lib.StreamObject):
             quadrature_weights[p0:p1] = vol
         self.atm_idx = atm_idx
         self.quadrature_weights = quadrature_weights
+
+        self._screen_becke_weights()
 
         if sort_grids:
             idx = arg_group_grids(mol, self.coords)
