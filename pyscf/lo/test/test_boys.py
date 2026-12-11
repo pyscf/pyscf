@@ -176,6 +176,68 @@ class SymmetricPair(unittest.TestCase):
         self.check_minimum(localizer.kernel(self.occupied))
 
 
+class StationarySubspace(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mol = gto.M(atom='H 0 0 0', spin=1, basis='cc-pvdz', verbose=0)
+        cls.overlap = cls.mol.intor_symmetric('int1e_ovlp')
+        cls.position = cls.mol.intor_symmetric('int1e_r', comp=3)
+        cls.radius_sq = cls.mol.intor_symmetric('int1e_r2')
+        ao = lo.orth.schmidt(cls.overlap)
+        # Select one even orbital and the odd 2p triplet in this basis.
+        cls.sp = ao[:, [0, 2, 3, 4]]
+
+    def spread(self, orbitals):
+        centres = np.einsum('pi,xpq,qi->xi', orbitals, self.position, orbitals)
+        return (np.einsum('pi,pq,qi->', orbitals, self.radius_sq, orbitals)
+                - np.sum(centres**2))
+
+    def check_localization(self, orbitals, localized):
+        n = orbitals.shape[1]
+        # By parity and rotational symmetry each dipole only couples s to
+        # the matching p orbital, with the same magnitude a. In a rotated
+        # basis the sum of squared centres is 4*a**2*(1 - sum_i U[s,i]**4),
+        # maximized when the squared weights of s are all 1/n.
+        a = np.linalg.norm(np.einsum('p,xpq,q->x',
+                                    orbitals[:, 0], self.position, orbitals[:, 1]))
+        self.assertGreater(a, .5)
+        optimum = self.spread(orbitals) - 4 * a**2 * (1 - 1/n)
+        self.assertAlmostEqual(self.spread(localized), optimum, places=8)
+        np.testing.assert_allclose(localized.T @ self.overlap @ localized,
+                                   np.eye(n), rtol=0, atol=1e-11)
+        np.testing.assert_allclose(localized @ localized.T,
+                                   orbitals @ orbitals.T, rtol=0, atol=1e-11)
+
+    def test_stationary_three_orbital_explicit_guess(self):
+        orbitals = self.sp[:, :3]
+        localizer = lo.Boys(self.mol, orbitals)
+        np.testing.assert_allclose(localizer.get_grad(), 0, atol=1e-12)
+        localized = localizer.kernel(orbitals)
+        self.check_localization(orbitals, localized)
+        repeated = lo.Boys(self.mol, orbitals).kernel(orbitals)
+        np.testing.assert_allclose(repeated, localized, rtol=0, atol=1e-11)
+
+    def test_stationary_four_orbital_configured_guess(self):
+        orbitals = self.sp
+        localizer = lo.Boys(self.mol, orbitals).set(init_guess=None)
+        np.testing.assert_allclose(localizer.get_grad(), 0, atol=1e-12)
+        self.check_localization(orbitals, localizer.kernel())
+
+    def test_already_localized(self):
+        orbitals = self.sp[:, :3]
+        u = np.array([[1, 1, 1], [np.sqrt(1.5), -np.sqrt(1.5), 0],
+                      [np.sqrt(.5), np.sqrt(.5), -np.sqrt(2)]]) / np.sqrt(3)
+        localizer = lo.Boys(self.mol, orbitals @ u)
+        np.testing.assert_array_equal(localizer.get_init_guess(None), np.eye(3))
+        self.check_localization(orbitals, localizer.kernel(orbitals @ u))
+
+    def test_flat_p_subspace(self):
+        orbitals = self.sp[:, 1:]
+        localizer = lo.Boys(self.mol, orbitals)
+        np.testing.assert_array_equal(localizer.get_init_guess(None), np.eye(3))
+        np.testing.assert_array_equal(localizer.kernel(orbitals), orbitals)
+
+
 if __name__ == "__main__":
     print("Full Tests for Boys")
     unittest.main()

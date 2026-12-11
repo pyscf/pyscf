@@ -22,7 +22,7 @@ Foster-Boys localization
 
 
 import numpy
-from functools import reduce
+from functools import partial, reduce
 
 from pyscf import lib
 from pyscf.lib import logger
@@ -70,13 +70,13 @@ def kernel(localizer, mo_coeff=None, callback=None, verbose=None):
     log.info('Init f(x)= %.14g  |g|= %g', e0, norm_gorb)
 
     if localizer.algorithm == 'ciah':
-        rotaiter = ciah.rotate_orb_cc(localizer, u0, conv_tol_grad, verbose=log.verbose-1)
+        rotate_orb_cc = ciah.rotate_orb_cc
     elif localizer.algorithm == 'bfgs':
-        rotaiter = bfgs.rotate_orb_cc(localizer, u0, conv_tol_grad, verbose=log.verbose-1,
-                                      maximize=localizer.maximize)
+        rotate_orb_cc = partial(bfgs.rotate_orb_cc, maximize=localizer.maximize)
     else:
         raise KeyError('Unknown algorithm %s' % (str(localizer.algorithm)))
 
+    rotaiter = rotate_orb_cc(localizer, u0, conv_tol_grad, verbose=log.verbose-1)
     u, g_orb, stat = next(rotaiter)
     cput1 = log.timer('initializing CIAH', *cput1)
 
@@ -94,9 +94,11 @@ def kernel(localizer, mo_coeff=None, callback=None, verbose=None):
                  imacro+1, e, de, norm_gorb, stat.tot_kf+1, stat.tot_hop)
         cput1 = log.timer('cycle= %d'%(imacro+1), *cput1)
 
+        restart = u0
         if (norm_gorb < conv_tol_grad and abs(de) < localizer.conv_tol
                 and stat.tot_hop < localizer.ah_max_cycle):
-            conv = True
+            restart = localizer._escape_stationary_point(u0)
+            conv = restart is u0
 
         if callable(callback):
             callback(locals())
@@ -104,7 +106,17 @@ def kernel(localizer, mo_coeff=None, callback=None, verbose=None):
         if conv:
             break
 
-        u, g_orb, stat = rotaiter.send(u0)
+        if restart is not u0:
+            if imacro + 1 == localizer.max_cycle:
+                break
+            rotaiter.close()
+            u0 = restart
+            e_last = localizer.cost_function(u0)
+            rotaiter = rotate_orb_cc(localizer, u0, conv_tol_grad,
+                                     verbose=log.verbose-1)
+            u, g_orb, stat = next(rotaiter)
+        else:
+            u, g_orb, stat = rotaiter.send(u0)
         tot_kf += stat.tot_kf
         tot_hop += stat.tot_hop
 
@@ -231,6 +243,9 @@ class OrbitalLocalizer(lib.StreamObject, ciah.CIAHOptimizerMixin):
         dr = numpy.cos(numpy.arange(self.pdim)) * 1e-3
         return self.extract_rotation(dr)
 
+    def _escape_stationary_point(self, u):
+        return u
+
     def init_guess_by_atomic(self):
         return atomic_init_guess(self.mol, self.mo_coeff)
 
@@ -317,24 +332,50 @@ class Boys(OrbitalLocalizer):
     '''
 
     def _perturb_initial_guess(self, u0, random_guess):
-        if (type(self) is Boys and not random_guess and self.algorithm == 'ciah'
-                and not self.maximize and self.mo_coeff.shape[1] == 2
-                and not numpy.iscomplexobj(self.mo_coeff)):
-            dip = dipole_integral(self.mol, self.rotate_orb(u0))
-            diag = (dip[:, 0, 0] - dip[:, 1, 1]) * .5
-            offdiag = dip[:, 0, 1]
-            # The pair-dependent spread is a constant minus
-            # 2 |diag*cos(2 theta) + offdiag*sin(2 theta)|**2.
-            cosine = numpy.dot(diag, diag) - numpy.dot(offdiag, offdiag)
-            sine = 2 * numpy.dot(diag, offdiag)
-            if cosine == 0 and sine == 0:
-                return u0
-            angle = .25 * numpy.arctan2(sine, cosine)
-            c, s = numpy.cos(angle), numpy.sin(angle)
-            logger.info(self, 'Optimise the stationary real two-orbital Boys '
-                        'guess using a plane rotation.')
-            return u0 @ numpy.array([[c, -s], [s, c]])
-        return super()._perturb_initial_guess(u0, random_guess)
+        if random_guess or not self._use_curvature_escape():
+            return super()._perturb_initial_guess(u0, random_guess)
+        return self._escape_stationary_point(u0)
+
+    def _use_curvature_escape(self):
+        return (self.algorithm in ('ciah', 'bfgs') and not self.maximize
+                and self.pdim > 0 and not numpy.iscomplexobj(self.mo_coeff))
+
+    def _escape_stationary_point(self, u0):
+        if not self._use_curvature_escape():
+            return u0
+
+        # A small gradient does not distinguish a minimum from a saddle.
+        # Use the same Hessian action as CIAH rather than forming the Hessian.
+        g, hop, hdiag = self.gen_g_hop(u0)
+        axis = numpy.zeros_like(g)
+        axis[hdiag.argmin()] = 1
+        guesses = [axis]
+        if self.pdim > 1:
+            # The lowest diagonal direction alone can miss coupled modes.
+            # Use a local fixed seed, leaving the global RNG untouched.
+            rng = numpy.random.default_rng(0)
+            guesses.extend(rng.standard_normal((2, self.pdim)))
+        eig, direction = lib.davidson(hop, guesses, hdiag, tol=1e-8,
+                                     max_cycle=self.ah_max_cycle,
+                                     max_memory=self.mol.max_memory,
+                                     verbose=logger.ERROR)
+        if eig >= -1e-5:
+            return u0
+
+        # Try the sign preferred by the remaining gradient first; verify
+        # actual spread descent rather than relying on the quadratic model.
+        if numpy.dot(g, direction) > 0:
+            direction = -direction
+        e0 = self.cost_function(u0)
+        # Do not restart on a decrease comparable to objective roundoff.
+        cutoff = e0 - 32 * numpy.finfo(float).eps * max(1, abs(e0))
+        for step in .25 * .5 ** numpy.arange(8):
+            for sign in (1, -1):
+                u = self.extract_rotation(sign * step * direction, u0)
+                if self.cost_function(u) < cutoff:
+                    logger.info(self, 'Following a negative-curvature Boys rotation.')
+                    return u
+        return u0
 
     def gen_g_hop(self, u=None):
         mo_coeff = self.rotate_orb(u)
