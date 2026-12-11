@@ -62,20 +62,10 @@ log.info('Hdiag error: %.3e', abs(hdiag-hdiag_num).max())
 mlo.verbose = 4
 mlo.algorithm = 'ciah'
 mlo.kernel()
-
-while True:
-    mo, stable = mlo.stability(return_status=True)
-    if stable:
-        break
-    mlo.kernel(mo)
+mlo.stability_loop()
 
 # localization + stability check using BFGS
 mlo.algorithm = 'bfgs'
 mlo.kernel()
-
-while True:
-    mo, stable = mlo.stability(return_status=True)
-    if stable:
-        break
-    mlo.kernel(mo)
+mlo.stability_loop()
 
