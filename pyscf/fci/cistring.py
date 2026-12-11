@@ -237,8 +237,8 @@ def gen_linkstr_index(orb_list, nocc, strs=None, tril=False):
     if isinstance(strs, OIndexList):
         return gen_linkstr_index_o1(orb_list, nocc, strs, tril)
 
-    strs = numpy.array(strs, dtype=numpy.int64)
-    assert (all(strs[:-1] < strs[1:]))
+    strs = numpy.asarray(strs, dtype=numpy.int64, order='C')
+    assert (strs.size <= 1 or numpy.all(strs[:-1] < strs[1:]))
     norb = len(orb_list)
     nvir = norb - nocc
     na = strs.shape[0]
