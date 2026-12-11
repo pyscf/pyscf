@@ -244,10 +244,10 @@ class OrbitalLocalizer(lib.StreamObject, ciah.CIAHOptimizerMixin):
         return stability_newton(self, verbose=verbose, return_status=return_status)
 
     def stability_loop(self, verbose=None, return_status=False, max_cycle=10,
-                       stability=None):
+                       backend='newton'):
         '''Localize orbitals, repeating the stability analysis until stable.'''
         return stability_loop(self, verbose=verbose, return_status=return_status,
-                              max_cycle=max_cycle, stability=stability)
+                              max_cycle=max_cycle, backend=backend)
 
     kernel = kernel
 

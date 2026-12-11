@@ -16,7 +16,6 @@ from pyscf.lib import logger
 from pyscf.pbc import gto, scf
 from pyscf.pbc.lo import KPM
 from pyscf.lo.tools import findiff_grad, findiff_hess
-from pyscf.lo.stability import stability_loop
 
 cell = gto.Cell()
 cell.atom = '''
@@ -70,8 +69,8 @@ log.info('Hdiag error: %.3e', abs(hdiag-hdiag_num).max())
 # localization + stability check using CIAH
 mlo.verbose = 4
 mlo.algorithm = 'ciah'
-stability_loop(mlo)
+mlo.stability_loop()
 
 # localization + Jacobi-based stability check using BFGS
 mlo.algorithm = 'bfgs'
-stability_loop(mlo, stability=mlo.stability_jacobi)
+mlo.stability_loop(backend='jacobi')

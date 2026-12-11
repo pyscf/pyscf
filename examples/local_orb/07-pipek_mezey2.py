@@ -65,4 +65,4 @@ mlo.stability_loop()
 
 # localization + Jacobi-based stability check using BFGS
 mlo.algorithm = 'bfgs'
-mlo.stability_loop(stability=mlo.stability_jacobi)
+mlo.stability_loop(backend='jacobi')

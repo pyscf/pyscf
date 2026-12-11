@@ -56,7 +56,7 @@ class KnownValues(unittest.TestCase):
     def test_pipek_stability_loop_jacobi(self):
         localizer = lo.PM(self.mol, self.occupied)
         coeff, stable = localizer.stability_loop(
-            stability=localizer.stability_jacobi, return_status=True)
+            backend='jacobi', return_status=True)
         self.assertTrue(stable)
         self.assertLess(np.linalg.norm(localizer.get_grad()), 1e-4)
         np.testing.assert_allclose(coeff @ coeff.T,

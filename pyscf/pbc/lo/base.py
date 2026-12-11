@@ -30,6 +30,7 @@ from pyscf.lib import logger
 from pyscf.pbc.soscf import kciah
 from pyscf.lo import cholesky_mos
 from pyscf.lo import boys
+from pyscf.lo.stability import stability_loop
 from pyscf.pbc.tools import k2gamma
 from pyscf.pbc.lib.kpts import KPoints
 from pyscf.pbc.lib.kpts_helper import gamma_point
@@ -149,6 +150,12 @@ class KptsOrbitalLocalizer(lib.StreamObject, kciah.SubspaceCIAHOptimizerMixin):
         u00 = u.sum(axis=0) / len(self.kpts)
         sorted_idx = mo_mapping.mo_1to1map(u00)
         return self.rotate_orb([uk[:,sorted_idx] for uk in u])
+
+    def stability_loop(self, verbose=None, return_status=False, max_cycle=10,
+                       backend='newton'):
+        '''Localize orbitals, repeating the stability analysis until stable.'''
+        return stability_loop(self, verbose=verbose, return_status=return_status,
+                              max_cycle=max_cycle, backend=backend)
 
     kernel = boys.kernel
 

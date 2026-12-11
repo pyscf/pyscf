@@ -39,7 +39,7 @@ def stability_newton(mlo, verbose=None, return_status=False, nroots=STAB_NROOTS,
 
 
 def stability_loop(mlo, verbose=None, return_status=False, max_cycle=10,
-                   stability=None):
+                   backend='newton'):
     '''Localize orbitals and repeat the stability analysis until stable.
 
     When a negative curvature mode is found, the orbitals returned by the
@@ -58,18 +58,23 @@ def stability_loop(mlo, verbose=None, return_status=False, max_cycle=10,
             If True, also return whether the final orbitals are stable.
         max_cycle : int
             Maximum number of stability analysis attempts. Default is 10.
-        stability : callable
-            Stability analysis to use. Default is `mlo.stability`. For
-            instance, `mlo.stability_jacobi` can be used for the Jacobi-sweep
-            check of Pipek-Mezey localization.
+        backend : str
+            Stability analysis to use. `'newton'` (default) calls
+            `mlo.stability`; `'jacobi'` calls `mlo.stability_jacobi`, the
+            Jacobi-sweep check of Pipek-Mezey localization.
 
     Returns:
         Localized orbitals if `return_status` is False; otherwise the tuple
         (mo_coeff, stable).
     '''
     log = logger.new_logger(mlo, verbose)
-    if stability is None:
+    backend = backend.lower()
+    if backend == 'newton':
         stability = mlo.stability
+    elif backend == 'jacobi':
+        stability = mlo.stability_jacobi
+    else:
+        raise ValueError(f'Unknown stability backend {backend!r}')
     mo_coeff = mlo.kernel()
     stable = False
     for icyc in range(max_cycle):
