@@ -314,14 +314,16 @@ def _add_ovvv_(mycc, t1, t2, eris, fvv, t1new, t2new, fswap):
             p1 = min(nvir, p0+blksize)
             buf[:p1-p0] = eris.ovvv[:,p0:p1].transpose(1,0,2)
 
-    with lib.call_in_background(load_ovvv, sync=not mycc.async_io) as prefetch:
-        buf = numpy.empty((blksize,nocc,nvir_pair))
+    single_blk = blksize >= nvir
+    with lib.call_in_background(load_ovvv, sync=single_blk or (not mycc.async_io)) as prefetch:
         buf_prefetch = numpy.empty((blksize,nocc,nvir_pair))
+        buf = buf_prefetch if single_blk else numpy.empty((blksize,nocc,nvir_pair))
 
         load_ovvv(buf_prefetch, 0)
         for p0, p1 in lib.prange(0, nvir, blksize):
-            buf, buf_prefetch = buf_prefetch, buf
-            prefetch(buf_prefetch, p1)
+            if not single_blk:
+                buf, buf_prefetch = buf_prefetch, buf
+                prefetch(buf_prefetch, p1)
 
             eris_vovv = buf[:p1-p0]
 
