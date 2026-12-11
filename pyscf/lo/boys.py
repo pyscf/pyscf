@@ -29,7 +29,7 @@ from pyscf.lib import logger
 from pyscf.soscf import ciah
 from pyscf.soscf import bfgs
 from pyscf.lo import orth, cholesky_mos
-from pyscf.lo.stability import stability_newton
+from pyscf.lo.stability import stability_newton, stability_loop
 from pyscf.tools import mo_mapping
 from pyscf import __config__
 
@@ -242,6 +242,12 @@ class OrbitalLocalizer(lib.StreamObject, ciah.CIAHOptimizerMixin):
 
     def stability(self, verbose=None, return_status=False):
         return stability_newton(self, verbose=verbose, return_status=return_status)
+
+    def stability_loop(self, verbose=None, return_status=False, max_cycle=10,
+                       stability=None):
+        '''Localize orbitals, repeating the stability analysis until stable.'''
+        return stability_loop(self, verbose=verbose, return_status=return_status,
+                              max_cycle=max_cycle, stability=stability)
 
     kernel = kernel
 
