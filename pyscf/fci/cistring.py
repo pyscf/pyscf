@@ -48,6 +48,26 @@ def make_strings(orb_list, nelec):
         return numpy.asarray([0], dtype=numpy.int64)
     elif nelec > len(orb_list):
         return numpy.asarray([], dtype=numpy.int64)
+    norb = len(orb_list)
+    if norb < 63 and all(0 <= i < 63 for i in orb_list):
+        # Fast NumPy DP in colexicographic order (avoids O(C(n,k)) Python list appends)
+        dp = [numpy.array([0], dtype=numpy.int64)] + [None] * nelec
+        for orb in orb_list:
+            bit = numpy.int64(1 << orb)
+            kmax = min(nelec, len(dp) - 1)
+            for k in range(kmax, 0, -1):
+                prev = dp[k - 1]
+                if prev is None:
+                    continue
+                added = prev | bit
+                if dp[k] is None:
+                    dp[k] = added
+                else:
+                    dp[k] = numpy.concatenate((dp[k], added))
+        strings = dp[nelec]
+        assert len(strings) == num_strings(norb, nelec)
+        return strings
+
     def gen_str_iter(orb_list, nelec):
         if nelec == 1:
             res = [(1 << i) for i in orb_list]
@@ -93,20 +113,28 @@ def gen_occslst(orb_list, nelec):
         return numpy.zeros((1,nelec), dtype=numpy.int32)
     elif nelec > len(orb_list):
         return numpy.zeros((0,nelec), dtype=numpy.int32)
-    def gen_occs_iter(orb_list, nelec):
-        if nelec == 1:
-            res = [[i] for i in orb_list]
-        elif nelec >= len(orb_list):
-            res = [orb_list]
-        else:
-            restorb = orb_list[:-1]
-            thisorb = orb_list[-1]
-            res = gen_occs_iter(restorb, nelec)
-            for n in gen_occs_iter(restorb, nelec-1):
-                res.append(n + [thisorb])
-        return res
-    occslst = gen_occs_iter(orb_list, nelec)
-    return numpy.asarray(occslst, dtype=numpy.int32).view(OIndexList)
+    norb = len(orb_list)
+    nstr = num_strings(norb, nelec)
+    # Build colexicographic combinations directly in NumPy without Python list-of-lists
+    dp = [numpy.empty((1, 0), dtype=numpy.int32)] + [None] * nelec
+    for idx, orb in enumerate(orb_list):
+        kmax = min(nelec, idx + 1)
+        for k in range(kmax, 0, -1):
+            prev = dp[k - 1]
+            if prev is None:
+                continue
+            m = prev.shape[0]
+            block = numpy.empty((m, k), dtype=numpy.int32)
+            if k > 1:
+                block[:, :-1] = prev
+            block[:, -1] = orb
+            if dp[k] is None:
+                dp[k] = block
+            else:
+                dp[k] = numpy.concatenate((dp[k], block), axis=0)
+    occslst = dp[nelec]
+    assert occslst.shape == (nstr, nelec)
+    return occslst.view(OIndexList)
 # Add this symbol for backward compatibility. Should remove in the future.
 _gen_occslst = gen_occslst
 
