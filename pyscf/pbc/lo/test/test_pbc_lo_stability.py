@@ -41,6 +41,7 @@ class KnownValues(unittest.TestCase):
         pm = KPM(cell, coeff, kpts)
         pm.pop_method = 'lowdin'
         initial = pm.cost_function()
+        pm.kernel()
         result, stable = pm.stability_loop(backend='jacobi', return_status=True)
         self.assertTrue(stable)
         self.assertGreater(pm.cost_function(), initial)

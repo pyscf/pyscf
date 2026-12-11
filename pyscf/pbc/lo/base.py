@@ -153,7 +153,7 @@ class KptsOrbitalLocalizer(lib.StreamObject, kciah.SubspaceCIAHOptimizerMixin):
 
     def stability_loop(self, verbose=None, return_status=False, max_cycle=10,
                        backend='newton'):
-        '''Localize orbitals, repeating the stability analysis until stable.'''
+        '''Repeatedly check stability and re-localize until stable.'''
         return stability_loop(self, verbose=verbose, return_status=return_status,
                               max_cycle=max_cycle, backend=backend)
 

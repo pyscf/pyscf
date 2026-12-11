@@ -40,16 +40,18 @@ def stability_newton(mlo, verbose=None, return_status=False, nroots=STAB_NROOTS,
 
 def stability_loop(mlo, verbose=None, return_status=False, max_cycle=10,
                    backend='newton'):
-    '''Localize orbitals and repeat the stability analysis until stable.
+    '''Repeat the stability analysis and localization until stable.
 
-    When a negative curvature mode is found, the orbitals returned by the
-    stability analysis are used as the initial guess of the next localization.
-    The loop stops when no instability is found or after `max_cycle` attempts.
+    The orbitals are expected to be localized first, e.g. by calling
+    `mlo.kernel()`. When a negative curvature mode is found, the orbitals
+    returned by the stability analysis are used as the initial guess of the
+    next localization. The loop stops when no instability is found or after
+    `max_cycle` attempts.
 
     Args:
         mlo : OrbitalLocalizer
             Localization optimizer. It must provide the `kernel` method and
-            the stability analysis selected by `stability`.
+            the stability analysis selected by `backend`.
 
     Kwargs:
         verbose : int
@@ -78,7 +80,7 @@ def stability_loop(mlo, verbose=None, return_status=False, max_cycle=10,
         stability = mlo.stability_jacobi
     else:
         raise ValueError(f'Unknown stability backend {backend!r}')
-    mo_coeff = mlo.kernel()
+    mo_coeff = mlo.mo_coeff
     stable = False
     for icyc in range(max_cycle):
         mo_coeff, stable = stability(verbose=log.verbose, return_status=True)

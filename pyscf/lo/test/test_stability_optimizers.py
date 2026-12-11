@@ -55,6 +55,7 @@ class KnownValues(unittest.TestCase):
 
     def test_pipek_stability_loop_jacobi(self):
         localizer = lo.PM(self.mol, self.occupied)
+        localizer.kernel()
         coeff, stable = localizer.stability_loop(
             backend='jacobi', return_status=True)
         self.assertTrue(stable)
@@ -89,6 +90,7 @@ class SymmetricPair(unittest.TestCase):
         self.assertAlmostEqual(expected, 7.5360, 3)
 
         localizer = lo.Boys(self.mol, self.occupied)
+        localizer.kernel()
         coeff, stable = localizer.stability_loop(return_status=True)
         self.assertTrue(stable)
         self.assertAlmostEqual(localizer.cost_function(), expected, 8)
