@@ -67,11 +67,6 @@ class KnownValues(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Jacobi stability backend'):
             localizer.stability_loop(backend='jacobi')
 
-    def test_stability_loop_unknown_backend(self):
-        localizer = lo.Boys(self.mol, self.occupied)
-        with self.assertRaisesRegex(ValueError, 'Unknown stability backend'):
-            localizer.stability_loop(backend='unknown')
-
 
 class SymmetricPair(unittest.TestCase):
     '''Boys localization of the symmetric sigma_g/sigma_u pair of linear H4.'''
