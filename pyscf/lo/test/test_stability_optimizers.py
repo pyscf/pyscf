@@ -62,6 +62,16 @@ class KnownValues(unittest.TestCase):
         np.testing.assert_allclose(coeff @ coeff.T,
                                    self.occupied @ self.occupied.T, atol=1e-10)
 
+    def test_stability_loop_jacobi_backend_requires_method(self):
+        localizer = lo.Boys(self.mol, self.occupied)
+        with self.assertRaisesRegex(ValueError, 'Jacobi stability backend'):
+            localizer.stability_loop(backend='jacobi')
+
+    def test_stability_loop_unknown_backend(self):
+        localizer = lo.Boys(self.mol, self.occupied)
+        with self.assertRaisesRegex(ValueError, 'Unknown stability backend'):
+            localizer.stability_loop(backend='unknown')
+
 
 class SymmetricPair(unittest.TestCase):
     '''Boys localization of the symmetric sigma_g/sigma_u pair of linear H4.'''

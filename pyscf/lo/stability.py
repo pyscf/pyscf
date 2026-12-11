@@ -72,6 +72,9 @@ def stability_loop(mlo, verbose=None, return_status=False, max_cycle=10,
     if backend == 'newton':
         stability = mlo.stability
     elif backend == 'jacobi':
+        if not hasattr(mlo, 'stability_jacobi'):
+            raise ValueError(f'{mlo.__class__.__name__} does not support the '
+                             'Jacobi stability backend')
         stability = mlo.stability_jacobi
     else:
         raise ValueError(f'Unknown stability backend {backend!r}')
