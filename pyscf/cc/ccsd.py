@@ -123,10 +123,10 @@ def update_amps(mycc, t1, t2, eris):
     t1new += fov
 
     foo = fock[:nocc,:nocc] - numpy.diag(mo_e_o)
-    foo += .5 * numpy.einsum('ia,ja->ij', fock[:nocc,nocc:], t1)
+    foo += .5 * numpy.dot(fock[:nocc,nocc:], t1.T)
 
     fvv = fock[nocc:,nocc:] - numpy.diag(mo_e_v)
-    fvv -= .5 * numpy.einsum('ia,ib->ab', t1, fock[:nocc,nocc:])
+    fvv -= .5 * numpy.dot(t1.T, fock[:nocc,nocc:])
 
     if mycc.incore_complete:
         fswap = None
@@ -191,15 +191,17 @@ def update_amps(mycc, t1, t2, eris):
         fov[:,p0:p1] += numpy.einsum('kc,aikc->ia', t1, eris_voov) * 2
         fov[:,p0:p1] -= numpy.einsum('kc,akic->ia', t1, eris_voov)
 
-        tau  = numpy.einsum('ia,jb->ijab', t1[:,p0:p1]*.5, t1)
+        t1_outer = t1[:,p0:p1][:,None,:,None] * t1[None,:,None,:]
+        tau  = t1_outer * .5
         tau += t2[:,:,p0:p1]
         theta  = tau.transpose(1,0,2,3) * 2
         theta -= tau
         fvv -= lib.einsum('cjia,cjib->ab', theta.transpose(2,1,0,3), eris_voov)
         foo += lib.einsum('aikb,kjab->ij', eris_voov, theta)
-        tau = theta = None
+        theta = None
 
-        tau = t2[:,:,p0:p1] + numpy.einsum('ia,jb->ijab', t1[:,p0:p1], t1)
+        tau = t2[:,:,p0:p1] + t1_outer
+        t1_outer = None
         woooo += lib.einsum('ijab,aklb->ijkl', tau, eris_voov)
         tau = None
 
