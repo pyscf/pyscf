@@ -201,7 +201,6 @@ def update_amps(mycc, t1, t2, eris):
         theta = None
 
         tau = t2[:,:,p0:p1] + t1_outer
-        t1_outer = None
         woooo += lib.einsum('ijab,aklb->ijkl', tau, eris_voov)
         tau = None
 
@@ -210,10 +209,12 @@ def update_amps(mycc, t1, t2, eris):
         with lib.call_in_background(update_wVooV, sync=not mycc.async_io) as update_wVooV:
             for q0, q1 in lib.prange(0, nvir, blksize):
                 tau  = t2[:,:,q0:q1] * .5
-                tau += numpy.einsum('ia,jb->ijab', t1[:,q0:q1], t1)
-                #:wVooV += lib.einsum('bkic,jkca->bija', eris_voov[:,:,:,q0:q1], tau)
+                if q0 == p0 and q1 == p1:
+                    tau += t1_outer
+                else:
+                    tau += t1[:,q0:q1][:,None,:,None] * t1[None,:,None,:]
                 update_wVooV(q0, q1, tau)
-        tau = update_wVooV = None
+        t1_outer = tau = update_wVooV = None
         def update_t2(q0, q1, tmp):
             t2new[:,:,q0:q1] += tmp.transpose(2,0,1,3)
             tmp *= .5
