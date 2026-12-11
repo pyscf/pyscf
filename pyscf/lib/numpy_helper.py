@@ -22,6 +22,7 @@ Extension to numpy and scipy
 
 import os
 import ctypes
+import functools
 import numpy
 import numpy as np
 import scipy.linalg
@@ -1154,6 +1155,23 @@ def cartesian_prod(arrays, out=None):
 
     return out.reshape(nd,-1).T
 
+@functools.lru_cache(maxsize=256)
+def _parse_direct_sum_subscripts(subscripts):
+    if '->' in subscripts:
+        src_str, dest = subscripts.split('->')
+        dest = dest.replace(' ', '')
+    else:
+        src_str, dest = subscripts, None
+    s = src_str.replace(' ', '').replace(',', '+')
+    if s[0] not in '+-':
+        s = '+' + s
+    sign = tuple(x for x in s if x in '+-')
+    src = tuple(s[1:].replace('-', '+').split('+'))
+    if dest is None:
+        dest = ''.join(src)
+    return sign, src, dest
+
+
 def direct_sum(subscripts, *operands):
     '''Apply the summation over many operands with the einsum fashion.
 
@@ -1179,26 +1197,8 @@ def direct_sum(subscripts, *operands):
     0.0
     '''
 
-    def sign_and_symbs(subscript):
-        ''' sign list and notation list'''
-        subscript = subscript.replace(' ', '').replace(',', '+')
-
-        if subscript[0] not in '+-':
-            subscript = '+' + subscript
-        sign = [x for x in subscript if x in '+-']
-
-        symbs = subscript[1:].replace('-', '+').split('+')
-        #s = ''.join(symbs)
-        #assert (len(set(s)) == len(s))  # make sure no duplicated symbols
-        return sign, symbs
-
-    if '->' in subscripts:
-        src, dest = subscripts.split('->')
-        sign, src = sign_and_symbs(src)
-        dest = dest.replace(' ', '')
-    else:
-        sign, src = sign_and_symbs(subscripts)
-        dest = ''.join(src)
+    sign, src_t, dest = _parse_direct_sum_subscripts(subscripts)
+    src = list(src_t)
     assert (len(src) == len(operands))
 
     for i, symb in enumerate(src):
