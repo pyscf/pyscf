@@ -45,5 +45,8 @@ class HubbardPM(lo.pipek.PM):
 loc_orb_init_guess = mf.mo_coeff[:,2:8]
 mlo = HubbardPM(mol, loc_orb_init_guess).set(verbose=4)
 print('PM cost function  ', mlo.cost_function())
+loc_orb = mlo.kernel()
+print('PM cost function  ', mlo.cost_function())
+
 mlo.stability_loop(backend='jacobi')
 print('PM cost function  ', mlo.cost_function())

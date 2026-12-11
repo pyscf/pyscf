@@ -69,8 +69,10 @@ log.info('Hdiag error: %.3e', abs(hdiag-hdiag_num).max())
 # localization + stability check using CIAH
 mlo.verbose = 4
 mlo.algorithm = 'ciah'
+mlo.kernel()
 mlo.stability_loop()
 
 # localization + Jacobi-based stability check using BFGS
 mlo.algorithm = 'bfgs'
+mlo.kernel()
 mlo.stability_loop(backend='jacobi')
