@@ -19,6 +19,7 @@
 import io
 import unittest
 import numpy
+from numpy.testing import assert_allclose
 from pyscf import lib, gto, scf, dft
 from pyscf import tdscf
 try:
@@ -279,6 +280,34 @@ class KnownValues(unittest.TestCase):
         out = td.stdout.getvalue()
         self.assertEqual(out.count('Excited State'), 4)
         self.assertIn('Transition magnetic dipole moments', out)
+
+
+class FrozenCasidaValues(unittest.TestCase):
+    def check_full_rpa(self, frozen):
+        with lib.with_omp_threads(1):
+            casida = tdscf.gks.CasidaTDDFT(mf_lda, frozen=frozen)
+            vind, hdiag = casida.gen_vind()
+            omega = vind(numpy.eye(len(hdiag))).T
+            actual = numpy.sqrt(numpy.linalg.eigvalsh(omega))
+
+            # The full RPA formulation uses the same active space and
+            # evaluates the XC kernel at the full ground-state density.
+            rpa = tdscf.gks.TDDFT(mf_lda, frozen=frozen)
+            vind, hdiag = rpa.gen_vind()
+            eigenvalues = numpy.linalg.eigvals(vind(numpy.eye(len(hdiag))).T)
+        assert_allclose(eigenvalues.imag, 0., atol=1e-9)
+        expected = numpy.sort(eigenvalues.real[eigenvalues.real > 1e-9])
+        assert_allclose(actual, expected, atol=1e-9, rtol=1e-9)
+
+    def test_frozen_occupied(self):
+        self.check_full_rpa(1)
+
+    def test_frozen_virtual(self):
+        self.check_full_rpa([-1])
+
+    def test_no_frozen_orbitals(self):
+        self.check_full_rpa(None)
+
 
 if __name__ == "__main__":
     print("Full Tests for TD-GKS")
