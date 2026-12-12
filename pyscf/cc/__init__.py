@@ -97,7 +97,7 @@ def RCCSD(mf, frozen=None, mo_coeff=None, mo_occ=None):
     from pyscf import lib
     from pyscf.df.df_jk import _DFHF
     from pyscf.cc import dfccsd
-    from pyscf.cc import cmplx_dfccsd
+    from pyscf.cc import dfrccsd
 
     if mf.istype('UHF'):
         raise RuntimeError('RCCSD cannot be used with UHF method.')
@@ -113,7 +113,8 @@ def RCCSD(mf, frozen=None, mo_coeff=None, mo_occ=None):
 
     if isinstance(mf, _DFHF) and mf.with_df:
         if numpy.iscomplexobj(mo_coeff) or numpy.iscomplexobj(mf.mo_coeff):
-            return cmplx_dfccsd.cRCCSD(mf, frozen, mo_coeff, mo_occ)
+            # molecular density fitting with complex orbitals
+            return dfrccsd.RCCSD(mf, frozen, mo_coeff, mo_occ)
         else:
             return dfccsd.RCCSD(mf, frozen, mo_coeff, mo_occ)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# Copyright 2014-2021 The PySCF Developers. All Rights Reserved.
+# Copyright 2014-2026 The PySCF Developers. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,160 +14,66 @@
 # limitations under the License.
 
 '''
-Intermediates for restricted CCSD.  Complex integrals are supported.
+Intermediates of density-fitted restricted CCSD (dfrccsd.py).
+
+Same intermediates as in rintermediates.py.  Those which involve the ovvv
+integrals are evaluated with the three-index integrals
+
+    Loo[L,i,j] = (L|ij),  Lov[L,i,a] = (L|ia),  Lvv[L,a,b] = (L|ab),
+    (pq|rs) = sum_L (L|pq) (L|rs)
+
+Wvvvv is not available.  Its contraction with the amplitudes is computed in
+dfrccsd._add_vvvv.
 '''
 
 import numpy as np
 from pyscf import lib
-from pyscf.lib import logger
-from pyscf import ao2mo
+# These intermediates need only the oooo, ovoo and ovov integrals
+from pyscf.cc.rintermediates import cc_Foo, cc_Fvv, cc_Fov, Loo, cc_Woooo  # noqa: F401
 
-# This is restricted (R)CCSD
-# Ref: Hirata et al., J. Chem. Phys. 120, 2581 (2004)
-
-### Eqs. (37)-(39) "kappa"
-
-def cc_Foo(t1, t2, eris):
-    nocc, nvir = t1.shape
-    foo = eris.fock[:nocc,:nocc]
-    ovov = np.asarray(eris.ovov)
-    Fki  = 2*lib.einsum('kcld,ilcd->ki', ovov, t2)
-    Fki -=   lib.einsum('kdlc,ilcd->ki', ovov, t2)
-    Fki += 2*lib.einsum('kcld,ic,ld->ki', ovov, t1, t1)
-    Fki -=   lib.einsum('kdlc,ic,ld->ki', ovov, t1, t1)
-    Fki += foo
-    ovov = None
-    return Fki
-
-def cc_Fvv(t1, t2, eris):
-    nocc, nvir = t1.shape
-    fvv = eris.fock[nocc:,nocc:]
-    ovov = np.asarray(eris.ovov)
-    Fac  =-2*lib.einsum('kcld,klad->ac', ovov, t2)
-    Fac +=   lib.einsum('kdlc,klad->ac', ovov, t2)
-    Fac -= 2*lib.einsum('kcld,ka,ld->ac', ovov, t1, t1)
-    Fac +=   lib.einsum('kdlc,ka,ld->ac', ovov, t1, t1)
-    Fac += fvv
-    ovov = None
-    return Fac
-
-def cc_Fov(t1, t2, eris):
-    nocc, nvir = t1.shape
-    fov = eris.fock[:nocc,nocc:]
-    ovov = np.asarray(eris.ovov)
-    Fkc  = 2*lib.einsum('kcld,ld->kc', ovov, t1)
-    Fkc -=   lib.einsum('kdlc,ld->kc', ovov, t1)
-    Fkc += fov
-    ovov = None
-    return Fkc
-
-# intermediate to avoid ovvv
-def cc_Lvo(t1, eris):
-    nocc, nvir = t1.shape
-    naux = eris.Lvv.shape[0]
-    Lvv = np.asarray(eris.Lvv).reshape((naux, nvir, nvir))
-    Lov = lib.einsum('Lab,ib->Lai', Lvv, t1)
-    return Lvo
-
-def cc_Loo(t1, eris):
-    print("build Loo", flush=True)
-    nocc, nvir = t1.shape
-    naux = eris.Lov.shape[0]
-    Lov = np.asarray(eris.Lov).reshape((naux, nocc, nvir))
-    Loo = lib.einsum('Lia,ja->Lij', Lov, t1)
-    return Loo
-
-### Eqs. (40)-(41) "lambda"
-
-def Loo(t1, t2, eris):
-    nocc, nvir = t1.shape
-    fov = eris.fock[:nocc,nocc:]
-    Lki = cc_Foo(t1, t2, eris) + lib.einsum('kc,ic->ki',fov, t1)
-    Lki += 2*lib.einsum('lcki,lc->ki', eris.ovoo, t1)
-    Lki -=   lib.einsum('kcli,lc->ki', eris.ovoo, t1)
-    return Lki
+#einsum = np.einsum
+einsum = lib.einsum
 
 def Lvv(t1, t2, eris):
     nocc, nvir = t1.shape
     fov = eris.fock[:nocc,nocc:]
-    Lac = cc_Fvv(t1, t2, eris) - lib.einsum('kc,ka->ac',fov, t1)
-    dsize = eris.mo_coeff.itemsize
-    mem_avail = eris.max_memory - lib.current_memory()[0]
-    mem_avail *= 1e6 / dsize
-    nvir3 = nvir**3
-    blksize = min(nocc, int(0.7*((mem_avail-nvir**2) / (2*nvir3+nvir) )))
-    assert blksize > 0, "enlarge mem"
-    for i0, i1 in lib.prange(0, nocc, blksize):
-        eris_ovvv = np.asarray(eris.get_ovvv(slice(i0,i1)))
-        Lac += 2*np.einsum('kdac,kd->ac', eris_ovvv, t1[i0:i1])
-        Lac -=   np.einsum('kcad,kd->ac', eris_ovvv, t1[i0:i1])
-        eris_ovvv = None
+    Lac = cc_Fvv(t1, t2, eris) - np.einsum('kc,ka->ac',fov, t1)
+    eris_Lov = eris.Lov
+    Lov_t1 = np.einsum('Lkd,kd->L', eris_Lov, t1)
+    for p0, p1, eris_Lvv in eris.loop_Lvv():
+        # 2 (kd|ac) t1[k,d] - (kc|ad) t1[k,d]
+        Lac += 2*np.einsum('Lac,L->ac', eris_Lvv, Lov_t1[p0:p1])
+        Lvo_t1 = einsum('Lad,kd->Lak', eris_Lvv, t1)
+        Lac -= einsum('Lkc,Lak->ac', eris_Lov[p0:p1], Lvo_t1)
     return Lac
 
-
-def cc_Woooo(t1, t2, eris):
-    Wklij  = lib.einsum('lcki,jc->klij', eris.ovoo, t1)
-    Wklij += lib.einsum('kclj,ic->klij', eris.ovoo, t1)
-    ovov = np.asarray(eris.ovov)
-    Wklij += lib.einsum('kcld,ijcd->klij', ovov, t2)
-    Wklij += lib.einsum('kcld,jd,ic->klij', ovov, t1, t1)
-    ovov = None
-    Wklij += np.asarray(eris.oooo).transpose(0,2,1,3)
-    return Wklij
-
-def cc_Wvvvv(t1, t2, eris):
-    print("build Wvvvv", flush=True)
-    # Incore
-    eris_ovvv = np.asarray(eris.get_ovvv())
-    Wabcd  = lib.einsum('kdac,kb->abcd', eris_ovvv,-t1)
-    Wabcd -= lib.einsum('kcbd,ka->abcd', eris_ovvv, t1)
-    Wabcd += np.asarray(_get_vvvv(eris)).transpose(0,2,1,3)
-    return Wabcd
-###
-
 def cc_Wvoov(t1, t2, eris):
-    nocc, nvir = t1.shape
-    dsize = eris.mo_coeff.itemsize
-    nvir3 = nvir**3
-    Wakic = -lib.einsum('kcli,la->akic', eris.ovoo, t1)
-    tmp = np.asarray(eris.ovvo).transpose(2,0,3,1)
-    Wakic += tmp
-    tmp = None
-    ovov = np.asarray(eris.ovov)
-    Wakic -= 0.5*lib.einsum('ldkc,ilda->akic', ovov, t2)
-    Wakic -= 0.5*lib.einsum('lckd,ilad->akic', ovov, t2)
-    Wakic -= lib.einsum('ldkc,id,la->akic', ovov, t1, t1)
-    Wakic += lib.einsum('ldkc,ilad->akic', ovov, t2)
-    ovov = None
-    mem_avail = eris.max_memory - lib.current_memory()[0]
-    mem_avail *= 1e6 / dsize
-    blksize = min(nocc, int(0.7*(mem_avail - nocc * nvir) / (2*nvir3 + nocc*nvir**2)))
-    assert blksize > 0, "enlarge mem"
-    for i0, i1 in lib.prange(0, nocc, blksize):
-        eris_ovvv = eris.get_ovvv(slice(i0,i1))
-        Wakic[:,i0:i1] += lib.einsum('kcad,id->akic', eris_ovvv, t1)
-        eris_ovvv = None
+    eris_Lov = eris.Lov
+    # All terms but the last are of the form (L|ai) (L|kc):
+    # (kc|ai)
+    Lvo = eris_Lov.conj().transpose(0,2,1)
+    # - (kc|li) t1[l,a] - (ld|kc) t1[i,d] t1[l,a]
+    Loo_t1 = eris.Loo + einsum('Lld,id->Lli', eris_Lov, t1)
+    Lvo = Lvo - einsum('Lli,la->Lai', Loo_t1, t1)
+    # (ld|kc) t2[i,l,a,d] - 0.5 (ld|kc) t2[i,l,d,a]
+    Lvo += einsum('Lld,ilad->Lai', eris_Lov, t2 - 0.5*t2.transpose(0,1,3,2))
+    # (kc|ad) t1[i,d]
+    for p0, p1, eris_Lvv in eris.loop_Lvv():
+        Lvo[p0:p1] += einsum('Lad,id->Lai', eris_Lvv, t1)
+    Wakic  = einsum('Lai,Lkc->akic', Lvo, eris_Lov)
+    eris_ovov = np.asarray(eris.ovov)
+    Wakic -= 0.5*einsum('lckd,ilad->akic', eris_ovov, t2)
     return Wakic
 
 def cc_Wvovo(t1, t2, eris):
-    nocc, nvir = t1.shape
-    dsize = eris.mo_coeff.itemsize
-    nvir3 = nvir**3
-    Wakci = -lib.einsum('lcki,la->akci', eris.ovoo, t1)
-    tmp = np.asarray(eris.oovv).transpose(2,0,3,1)
-    Wakci += tmp
-    tmp = None
-    ovov = np.asarray(eris.ovov)
-    Wakci -= 0.5*lib.einsum('lckd,ilda->akci', ovov, t2)
-    Wakci -= lib.einsum('lckd,id,la->akci', ovov, t1, t1)
-    ovov = None
-    mem_avail = eris.max_memory - lib.current_memory()[0]
-    mem_avail *= 1e6 / dsize
-    blksize = min(nocc, int(0.7*(mem_avail - nocc * nvir) / (2*nvir3 + nocc*nvir**2)))
-    assert blksize > 0, "enlarge mem"
-    for i0, i1 in lib.prange(0, nocc, blksize):
-        eris_ovvv = eris.get_ovvv(slice(i0,i1))
-        Wakci[:,i0:i1] += lib.einsum('kdac,id->akci', eris_ovvv, t1)
-        eris_ovvv = None
+    # (ki|ac) + (kd|ac) t1[i,d]
+    Loo_t1 = eris.Loo + einsum('Lkd,id->Lki', eris.Lov, t1)
+    Wakci = 0
+    for p0, p1, eris_Lvv in eris.loop_Lvv():
+        Wakci += einsum('Lki,Lac->akci', Loo_t1[p0:p1], eris_Lvv)
+    eris_ovoo = np.asarray(eris.ovoo)
+    Wakci -= einsum('lcki,la->akci', eris_ovoo, t1)
+    eris_ovov = np.asarray(eris.ovov)
+    Wakci -= 0.5*einsum('lckd,ilda->akci', eris_ovov, t2)
+    Wakci -= einsum('lckd,id,la->akci', eris_ovov, t1, t1)
     return Wakci
-
