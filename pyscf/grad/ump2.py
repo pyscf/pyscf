@@ -229,6 +229,10 @@ def grad_elec(mp_grad, t2, atmlst=None, verbose=logger.INFO):
     # Hartree-Fock part contribution
     dm1pa = hf_dm1a + dm1[0]*2
     dm1pb = hf_dm1b + dm1[1]*2
+    # The relaxed alpha and beta densities (AO basis, SCF part included) whose sum
+    # the Hellmann-Feynman term below contracts with h1: they are dE/dh, so
+    # one-electron properties follow from them without a second solve.
+    mp_grad.rdm1_relaxed = numpy.asarray((hf_dm1a + dm1[0], hf_dm1b + dm1[1]))
     dm1 = dm1[0] + dm1[1] + hf_dm1
     zeta_a += rhf_grad.make_rdm1e(mo_ea, mo_a, mp.mo_occ[0])
     zeta_b += rhf_grad.make_rdm1e(mo_eb, mo_b, mp.mo_occ[1])
@@ -284,6 +288,28 @@ def _response_dm1(mp, Xvo):
 
 class Gradients(mp2_grad.Gradients):
     grad_elec = grad_elec
+
+    def make_rdm1_relaxed(self, ao_repr=False):
+        '''Return the relaxed UMP2 (alpha, beta) densities of the last gradient evaluation.
+
+        The densities include the SCF part and the orbital response. They are
+        formed by :meth:`kernel`; no response equations are solved here.
+
+        Kwargs:
+            ao_repr : bool
+                If True, return the densities in the AO basis, shape (2,nao,nao).
+                Otherwise in the MO bases of ``self.base.mo_coeff``, all
+                orbitals including frozen ones, shape (2,nmo,nmo) with
+                nmo = ``mo_coeff[0].shape[1]``.
+        '''
+        dm = mp2_grad.Gradients.make_rdm1_relaxed(self, ao_repr=True)
+        if ao_repr:
+            return dm
+        ovlp = self.base._scf.get_ovlp()
+        sca = numpy.dot(ovlp, self.base.mo_coeff[0])
+        scb = numpy.dot(ovlp, self.base.mo_coeff[1])
+        return numpy.asarray((reduce(numpy.dot, (sca.T, dm[0], sca)),
+                              reduce(numpy.dot, (scb.T, dm[1], scb))))
 
 Grad = Gradients
 
