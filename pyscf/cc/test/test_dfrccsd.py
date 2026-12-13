@@ -72,6 +72,22 @@ class KnownValues(unittest.TestCase):
         self.assertTrue(cc1_complex.with_df is mf.with_df)
         self.assertAlmostEqual(cc1_complex.e_tot.real, -76.118403942938741, 6)
 
+    def test_density_fit(self):
+        # density_fit() of a CC object selects the DF code in the same way
+        mf_nodf = scf.RHF(mol).run(conv_tol_grad=1e-8)
+        mycc_real = rccsd.RCCSD(mf_nodf).density_fit(auxbasis='weigend')
+        self.assertTrue(isinstance(mycc_real, dfccsd.RCCSD))
+        mycc_real.run(conv_tol=1e-10)
+
+        numpy.random.seed(5)
+        mo_phase = mf_nodf.mo_coeff * numpy.exp(2j * numpy.pi * numpy.random.random(mol.nao_nr()))
+        mycc = rccsd.RCCSD(mf_nodf, mo_coeff=mo_phase).density_fit(auxbasis='weigend')
+        self.assertTrue(isinstance(mycc, dfrccsd.RCCSD))
+        self.assertEqual(mycc.with_df.auxbasis, 'weigend')
+        mycc.run(conv_tol=1e-10)
+        self.assertAlmostEqual(mycc.e_tot.real, mycc_real.e_tot, 8)
+        self.assertAlmostEqual(mycc.e_tot.real, -76.119207113317, 6)
+
     def test_frozen(self):
         # complex phases only, so that orbital 0 remains the core orbital
         numpy.random.seed(5)
