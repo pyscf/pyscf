@@ -887,10 +887,14 @@ def cell_plus_imgs(cell, nimgs):
                              np.arange(-nimgs[2], nimgs[2]+1)))
     Ls = np.dot(Ts, a)
     supcell = cell.copy(deep=False)
-    supcell.a = np.einsum('i,ij->ij', nimgs, a)
-    supcell.mesh = np.array([(nimgs[0]*2+1)*cell.mesh[0],
-                             (nimgs[1]*2+1)*cell.mesh[1],
-                             (nimgs[2]*2+1)*cell.mesh[2]])
+    # nimgs images in both +/- directions plus the original cell
+    ncopy = np.asarray(nimgs) * 2 + 1
+    supcell.a = np.einsum('i,ij->ij', ncopy, a)
+    supcell.mesh = ncopy * np.asarray(cell.mesh)
+    if isinstance(cell.magmom, np.ndarray):
+        supcell.magmom = cell.magmom.tolist() * np.prod(ncopy)
+    else:
+        supcell.magmom = cell.magmom * np.prod(ncopy)
     return _build_supcell_(supcell, cell, Ls)
 
 def _build_supcell_(supcell, cell, Ls):
