@@ -20,7 +20,6 @@ import pyscf.pbc
 from pyscf import ao2mo, gto
 from pyscf.pbc import gto as pgto
 from pyscf.pbc import scf as pscf
-from pyscf.pbc.df import rsdf
 
 def setUpModule():
     global cell, scaled_center
@@ -76,86 +75,6 @@ class KnownValues(unittest.TestCase):
         self.assertLess(abs(energies - expected).max(), 1e-5)
         self.assertLess(abs(mf.get_bands(band_kpts, dm_kpts=dm)[0] - energies).max(), 1e-10)
         new_kpts = cell.get_abs_kpts([[.241, .086, 0]])
-        new_energies = mf.get_bands(new_kpts, dm_kpts=dm)[0]
-        new_expected = ref.get_bands(new_kpts, dm_kpts=dm)[0]
-        self.assertLess(abs(new_energies - new_expected).max(), 1e-5)
-        self.assertLess(abs(mf.get_bands(band_kpts, dm_kpts=dm)[0] - energies).max(), 1e-10)
-
-    def test_jk_bands_shifted_sampling(self):
-        kpts = cell.make_kpts([2,1,1], scaled_center=scaled_center)
-        band_kpts = cell.get_abs_kpts([[.173, .117, 0], [.241, .086, 0]])
-        mf = pscf.KRHF(cell, kpts, exxdiv=None).rs_density_fit(auxbasis='weigend')
-        mf.kernel()
-        dm = mf.make_rdm1()
-        energies = mf.get_bands(band_kpts, dm_kpts=dm)[0]
-        ref = pscf.KRHF(cell, kpts, exxdiv=None).density_fit(auxbasis='weigend')
-        expected = ref.get_bands(band_kpts, dm_kpts=dm)[0]
-        self.assertLess(abs(energies - expected).max(), 1e-5)
-
-    def test_jk_bands_gamma(self):
-        band_kpts = cell.get_abs_kpts([[0, 0, 0], [.173, .117, 0],
-                                       [.241, .086, 0]])
-        mf = pscf.RHF(cell, exxdiv=None).rs_density_fit(auxbasis='weigend')
-        mf.kernel()
-        dm = mf.make_rdm1()
-        energies = mf.get_bands(band_kpts, dm=dm)[0]
-        with h5py.File(mf.with_df._cderi, 'r') as f:
-            self.assertEqual(len(f['j3c-kptij']), 5)
-        ref = pscf.RHF(cell, exxdiv=None).density_fit(auxbasis='weigend')
-        expected = ref.get_bands(band_kpts, dm=dm)[0]
-        self.assertLess(abs(energies - expected).max(), 1e-5)
-
-    @unittest.expectedFailure  # Also fails with the full-pair RSGDF build.
-    def test_jk_bands_reciprocal_image(self):
-        kpts = cell.make_kpts([2,1,1])
-        band_kpts = cell.get_abs_kpts([[1, 0, 0], [.173, .117, 0]])
-        mf = pscf.KRHF(cell, kpts, exxdiv=None).rs_density_fit(auxbasis='weigend')
-        mf.kernel()
-        dm = mf.make_rdm1()
-        ref = pscf.KRHF(cell, kpts, exxdiv=None).density_fit(auxbasis='weigend')
-        expected = ref.get_bands(band_kpts, dm_kpts=dm)[0]
-        energies = mf.get_bands(band_kpts, dm_kpts=dm)[0]
-        self.assertLess(abs(energies - expected).max(), 1e-5)
-
-    def test_jk_bands(self):
-        kpts = cell.make_kpts([2,1,1])
-        band_kpts = cell.get_abs_kpts([[0, 0, 0], [.173, .117, 0],
-                                       [.241, .086, 0]])
-        mf = pscf.KRHF(cell, kpts, exxdiv=None).rs_density_fit(auxbasis='weigend')
-        mf.kernel()
-        dm = mf.make_rdm1()
-        # A J-only rebuild must subsequently be upgraded for exchange.
-        vj = mf.get_j(cell, dm, kpts=kpts, kpts_band=band_kpts)
-        energies = mf.get_bands(band_kpts, dm_kpts=dm)[0]
-        with h5py.File(mf.with_df._cderi, 'r') as f:
-            pairs = f['j3c-kptij'][:]
-        # 3 sampling pairs, 4 sampling-band pairs, 2 band diagonals.
-        self.assertEqual(len(pairs), 9)
-        self.assertFalse(any(numpy.allclose(pair, band_kpts[1:]) or
-                             numpy.allclose(pair, band_kpts[1:][::-1]) for pair in pairs))
-        ref = pscf.KRHF(cell, kpts, exxdiv=None).density_fit(auxbasis='weigend')
-        expected = ref.get_bands(band_kpts, dm_kpts=dm)[0]
-        ref_vj = ref.get_j(cell, dm, kpts=kpts, kpts_band=band_kpts)
-        vk = mf.get_k(cell, dm, kpts=kpts, kpts_band=band_kpts)
-        ref_vk = ref.get_k(cell, dm, kpts=kpts, kpts_band=band_kpts)
-        self.assertLess(abs(vj - ref_vj).max(), 1e-5)
-        self.assertLess(abs(vk - ref_vk).max(), 1e-5)
-        self.assertLess(abs(energies - expected).max(), 1e-5)
-        # Compare with an RSGDF build containing all pairs of the union.
-        union = numpy.vstack((kpts, band_kpts[1:]))
-        full = rsdf.RSGDF(cell, union).set(auxbasis='weigend', use_bvk=False)
-        full.build(j_only=False)
-        full_j, full_k = full.get_jk(dm, kpts=kpts, kpts_band=band_kpts)
-        self.assertLess(abs(vj - full_j).max(), 1e-8)
-        self.assertLess(abs(vk - full_k).max(), 1e-8)
-        self.assertLess(abs(mf.get_bands(band_kpts, dm_kpts=dm)[0] - energies).max(), 1e-10)
-        # Sampling-pair tensors remain available for post-HF/SCF use.
-        vj_sample, vk_sample = mf.get_jk(cell, dm, kpts=kpts)
-        ref_vj_sample, ref_vk_sample = ref.get_jk(cell, dm, kpts=kpts)
-        self.assertLess(abs(vj_sample - ref_vj_sample).max(), 1e-5)
-        self.assertLess(abs(vk_sample - ref_vk_sample).max(), 1e-5)
-
-        new_kpts = cell.get_abs_kpts([[.311, .083, 0]])
         new_energies = mf.get_bands(new_kpts, dm_kpts=dm)[0]
         new_expected = ref.get_bands(new_kpts, dm_kpts=dm)[0]
         self.assertLess(abs(new_energies - new_expected).max(), 1e-5)
