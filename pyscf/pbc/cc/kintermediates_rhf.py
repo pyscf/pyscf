@@ -226,15 +226,19 @@ def cc_Wvovo(t1, t2, eris, kconserv, out=None):
                 # =====   End of change  = ====
     return Wakci
 
+def _wooov_block(t1, eris, kk, kl, ki):
+    ooov = einsum('ic,klcd->klid', t1[ki], eris.oovv[kk, kl, ki])
+    ooov += eris.ooov[kk, kl, ki]
+    return ooov
+
+
 def Wooov(t1, t2, eris, kconserv, out=None):
-    nkpts, nocc, nvir = t1.shape
+    nkpts = t1.shape[0]
     Wklid = _new(eris.ooov.shape, t1.dtype, out)
     for kk in range(nkpts):
         for kl in range(nkpts):
             for ki in range(nkpts):
-                ooov = einsum('ic,klcd->klid',t1[ki],eris.oovv[kk,kl,ki])
-                ooov += eris.ooov[kk,kl,ki]
-                Wklid[kk,kl,ki] = ooov
+                Wklid[kk,kl,ki] = _wooov_block(t1, eris, kk, kl, ki)
     return Wklid
 
 def Wvovv(t1, t2, eris, kconserv, out=None):
@@ -248,22 +252,32 @@ def Wvovv(t1, t2, eris, kconserv, out=None):
                 Walcd[ka,kl,kc] = vovv
     return Walcd
 
+def _w1ovvo_block(t2, eris, kconserv, kk, ka, kc):
+    ki = kconserv[kk, kc, ka]
+    ovvo = np.asarray(eris.voov[ka, kk, ki]).transpose(1, 0, 3, 2).copy()
+    for kl in range(t2.shape[0]):
+        kd = kconserv[ki, ka, kl]
+        block = t2[ki, kl, ka]
+        st2 = 2 * block - t2[kl, ki, ka].transpose(1, 0, 2, 3)
+        ovvo += einsum('klcd,ilad->kaci', eris.oovv[kk, kl, kc], st2)
+        ovvo -= einsum('kldc,ilad->kaci', eris.oovv[kk, kl, kd], block)
+    return ovvo
+
+
 def W1ovvo(t1, t2, eris, kconserv, out=None):
     nkpts, nocc, nvir = t1.shape
     Wkaci = _new((nkpts,nkpts,nkpts,nocc,nvir,nvir,nocc), t1.dtype, out)
     for kk in range(nkpts):
         for ka in range(nkpts):
             for kc in range(nkpts):
-                ki = kconserv[kk,kc,ka]
-                # ovvo[kk,ka,kc,ki] => voov[ka,kk,ki,kc]
-                ovvo = np.asarray(eris.voov[ka,kk,ki]).transpose(1,0,3,2).copy()
-                for kl in range(nkpts):
-                    kd = kconserv[ki,ka,kl]
-                    St2 = 2.*t2[ki,kl,ka] - t2[kl,ki,ka].transpose(1,0,2,3)
-                    ovvo +=  einsum('klcd,ilad->kaci',eris.oovv[kk,kl,kc],St2)
-                    ovvo += -einsum('kldc,ilad->kaci',eris.oovv[kk,kl,kd],t2[ki,kl,ka])
-                Wkaci[kk,ka,kc] = ovvo
+                Wkaci[kk,ka,kc] = _w1ovvo_block(t2, eris, kconserv, kk, ka, kc)
     return Wkaci
+
+def _w2ovvo_block(t1, eris, wooov, kk, ka, ki):
+    ovvo = einsum('la,lkic->kaci', -t1[ka], wooov)
+    ovvo += einsum('akdc,id->kaci', eris.vovv[ka, kk, ki], t1[ki])
+    return ovvo
+
 
 def W2ovvo(t1, t2, eris, kconserv, out=None):
     nkpts, nocc, nvir = t1.shape
@@ -273,9 +287,7 @@ def W2ovvo(t1, t2, eris, kconserv, out=None):
         for ka in range(nkpts):
             for kc in range(nkpts):
                 ki = kconserv[kk,kc,ka]
-                ovvo =  einsum('la,lkic->kaci',-t1[ka],WWooov[ka,kk,ki])
-                ovvo += einsum('akdc,id->kaci',eris.vovv[ka,kk,ki],t1[ki])
-                Wkaci[kk,ka,kc] = ovvo
+                Wkaci[kk,ka,kc] = _w2ovvo_block(t1, eris, WWooov[ka,kk,ki], kk, ka, ki)
     return Wkaci
 
 def Wovvo(t1, t2, eris, kconserv, out=None):
@@ -284,21 +296,29 @@ def Wovvo(t1, t2, eris, kconserv, out=None):
         Wovvo[k] = Wovvo[k] + w2
     return Wovvo
 
+def _w1ovov_block(t2, eris, kconserv, kk, kb, ki):
+    kd = kconserv[kk, ki, kb]
+    ovov = eris.ovov[kk, kb, ki].copy()
+    for kl in range(t2.shape[0]):
+        kc = kconserv[kk, kd, kl]
+        ovov -= einsum('klcd,ilcb->kbid', eris.oovv[kk, kl, kc], t2[ki, kl, kc])
+    return ovov
+
+
 def W1ovov(t1, t2, eris, kconserv, out=None):
     nkpts, nocc, nvir = t1.shape
     Wkbid = _new(eris.ovov.shape, t1.dtype, out)
     for kk in range(nkpts):
         for kb in range(nkpts):
             for ki in range(nkpts):
-                kd = kconserv[kk,ki,kb]
-                #   kk + kl - kc - kd = 0
-                # => kc = kk - kd + kl
-                ovov = eris.ovov[kk,kb,ki].copy()
-                for kl in range(nkpts):
-                    kc = kconserv[kk,kd,kl]
-                    ovov -= einsum('klcd,ilcb->kbid',eris.oovv[kk,kl,kc],t2[ki,kl,kc])
-                Wkbid[kk,kb,ki] = ovov
+                Wkbid[kk,kb,ki] = _w1ovov_block(t2, eris, kconserv, kk, kb, ki)
     return Wkbid
+
+def _w2ovov_block(t1, eris, wooov, kk, kb, ki, kd):
+    ovov = einsum('klid,lb->kbid', wooov, -t1[kb])
+    ovov += einsum('bkdc,ic->kbid', eris.vovv[kb, kk, kd], t1[ki])
+    return ovov
+
 
 def W2ovov(t1, t2, eris, kconserv, out=None):
     nkpts, nocc, nvir = t1.shape
@@ -308,9 +328,7 @@ def W2ovov(t1, t2, eris, kconserv, out=None):
         for kb in range(nkpts):
             for ki in range(nkpts):
                 kd = kconserv[kk,ki,kb]
-                ovov = einsum('klid,lb->kbid',WWooov[kk,kb,ki],-t1[kb])
-                ovov += einsum('bkdc,ic->kbid',eris.vovv[kb,kk,kd],t1[ki])
-                Wkbid[kk,kb,ki] = ovov
+                Wkbid[kk,kb,ki] = _w2ovov_block(t1, eris, WWooov[kk,kb,ki], kk, kb, ki, kd)
     return Wkbid
 
 def Wovov(t1, t2, eris, kconserv, out=None):
@@ -345,6 +363,27 @@ def Wvvvv(t1, t2, eris, kconserv, out=None):
                 Wabcd[ka,kb,kc] = get_Wvvvv(t1, t2, eris, kconserv, ka, kb, kc)
     return Wabcd
 
+def _dressed_Lvv(t1, Lpv):
+    nocc = t1.shape[0]
+    dressed = t1.T @ Lpv[:, :nocc]
+    return np.subtract(Lpv[:, nocc:], dressed, out=dressed)
+
+def _dressed_Lvv_diag(t1, Lpv):
+    nocc = t1.shape[0]
+    return (Lpv[:, nocc:].diagonal(axis1=1, axis2=2) -
+            einsum('Lka,ka->La', Lpv[:, :nocc], t1))
+
+def _contract_Wvvvo_df(t1, t2, eris, kconserv, ka, kb, kc, kd):
+    Lac = _dressed_Lvv(t1[ka], eris.Lpv[ka, kc])
+    Lbd = _dressed_Lvv(t1[kb], eris.Lpv[kb, kd])
+    Lbj = einsum('Lbd,jd->Lbj', Lbd, t1[kd])
+    vvvo = einsum('Lac,Lbj->abcj', Lac, Lbj) / len(t1)
+    for kk in range(len(t1)):
+        kl = kconserv[kc, kk, kd]
+        klcj = einsum('klcd,jd->klcj', eris.oovv[kk, kl, kc], t1[kd])
+        vvvo += einsum('klab,klcj->abcj', t2[kk, kl, ka], klcj)
+    return vvvo
+
 def get_Wvvvv(t1, t2, eris, kconserv, ka, kb, kc):
     kd = kconserv[ka, kc, kb]
     nkpts, nocc, nvir = t1.shape
@@ -368,19 +407,32 @@ def get_Wvvvv(t1, t2, eris, kconserv, ka, kb, kc):
         vvvv += einsum('klcd,klab->abcd', eris.oovv[kk,kl,kc], t2[kk,kl,ka])
     return vvvv
 
-def Wvvvo(t1, t2, eris, kconserv, _Wvvvv=None, out=None):
+def Wvvvo(t1, t2, eris, kconserv, _Wvvvv=None, out=None, *, Fov=None, shared_out=None):
+    '''Build Wvvvo and optionally fill the Wovov and Wovvo output buffers.'''
     nkpts, nocc, nvir = t1.shape
-    Wabcj = _new((nkpts,nkpts,nkpts,nvir,nvir,nvir,nocc), t1.dtype, out)
-    WW1ovov = W1ovov(t1,t2,eris,kconserv)
-    WW1ovvo = W1ovvo(t1,t2,eris,kconserv)
-    FFov = cc_Fov(t1,t2,eris,kconserv)
+    dtype = t1.dtype
+    Wabcj = _new((nkpts,nkpts,nkpts,nvir,nvir,nvir,nocc), dtype, out)
+    if Fov is None:
+        Fov = cc_Fov(t1, t2, eris, kconserv)
+    if shared_out is not None:
+        ovov_out, ovvo_out = shared_out
     for ka in range(nkpts):
         for kb in range(nkpts):
             for kc in range(nkpts):
                 kj = kconserv[ka,kc,kb]
-                # Wvovo[ka,kl,kc,kj] <= Wovov[kl,ka,kj,kc].transpose(1,0,3,2)
-                vvvo  = einsum('alcj,lb->abcj',WW1ovov[kb,ka,kj].transpose(1,0,3,2),-t1[kb])
-                vvvo += einsum('kbcj,ka->abcj',WW1ovvo[ka,kb,kc],-t1[ka])
+                w1ovov = _w1ovov_block(t2, eris, kconserv, kb, ka, kj).astype(dtype, copy=False)
+                w1ovvo = _w1ovvo_block(t2, eris, kconserv, ka, kb, kc).astype(dtype, copy=False)
+                vvvo = einsum('alcj,lb->abcj', w1ovov.transpose(1, 0, 3, 2), -t1[kb])
+                vvvo += einsum('kbcj,ka->abcj', w1ovvo, -t1[ka])
+                if shared_out is not None:
+                    # Both W2 blocks use the same occupied intermediate.
+                    wooov = _wooov_block(t1, eris, kb, ka, kj).astype(dtype, copy=False)
+                    w2ovov = _w2ovov_block(t1, eris, wooov, kb, ka, kj, kc)
+                    w2ovvo = _w2ovvo_block(t1, eris, wooov, ka, kb, kj)
+                    w1ovov += w2ovov.astype(dtype, copy=False)
+                    w1ovvo += w2ovvo.astype(dtype, copy=False)
+                    ovov_out[kb, ka, kj] = w1ovov
+                    ovvo_out[ka, kb, kc] = w1ovvo
                 # vvvo[ka,kb,kc,kj] <= vovv[kc,kj,ka,kb].transpose(2,3,0,1).conj()
                 vvvo += np.asarray(eris.vovv[kc,kj,ka]).transpose(2,3,0,1).conj()
 
@@ -400,7 +452,7 @@ def Wvvvo(t1, t2, eris, kconserv, _Wvvvv=None, out=None):
                     kk = kconserv[kb,kl,ka]
                     vvvo += einsum('lkjc,lkba->abcj',eris.ooov[kl,kk,kj],t2[kl,kk,kb])
                 vvvo += einsum('lkjc,lb,ka->abcj',eris.ooov[kb,ka,kj],t1[kb],t1[ka])
-                vvvo += einsum('lc,ljab->abcj',-FFov[kc],t2[kc,kj,ka])
+                vvvo += einsum('lc,ljab->abcj',-Fov[kc],t2[kc,kj,ka])
                 Wabcj[ka,kb,kc] = vvvo
 
     # Check if t1=0 (HF+MBPT(2))
@@ -410,12 +462,16 @@ def Wvvvo(t1, t2, eris, kconserv, _Wvvvv=None, out=None):
             for kb in range(nkpts):
                 for kc in range(nkpts):
                     kj = kconserv[ka,kc,kb]
-                    if _Wvvvv is None:
-                        Wvvvv = get_Wvvvv(t1, t2, eris, kconserv, ka, kb, kc)
+                    if _Wvvvv is None and getattr(eris, 'Lpv', None) is not None:
+                        contribution = _contract_Wvvvo_df(t1, t2, eris, kconserv,
+                                                          ka, kb, kc, kj)
                     else:
-                        Wvvvv = _Wvvvv[ka, kb, kc]
-                    Wabcj[ka,kb,kc] = (Wabcj[ka,kb,kc] +
-                                       einsum('abcd,jd->abcj', Wvvvv, t1[kj]))
+                        if _Wvvvv is None:
+                            Wvvvv = get_Wvvvv(t1, t2, eris, kconserv, ka, kb, kc)
+                        else:
+                            Wvvvv = _Wvvvv[ka, kb, kc]
+                        contribution = einsum('abcd,jd->abcj', Wvvvv, t1[kj])
+                    Wabcj[ka, kb, kc] = Wabcj[ka, kb, kc] + contribution
     return Wabcj
 
 def Wovoo(t1, t2, eris, kconserv, out=None):
