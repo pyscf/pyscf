@@ -606,8 +606,12 @@ class SCF(mol_hf.SCF):
 
     def check_sanity(self):
         lib.StreamObject.check_sanity(self)
+        supports_vcut = (self.cell.dimension == 3 and
+                         isinstance(self.with_df, df.GDF) and
+                         not isinstance(self.with_df, df.MDF))
         if (isinstance(self.exxdiv, str) and self.exxdiv.lower() != 'ewald' and
-            isinstance(self.with_df, df.df.DF)):
+            isinstance(self.with_df, df.df.DF) and
+            not (self.exxdiv.lower() == 'vcut_sph' and supports_vcut)):
             logger.warn(self, 'exxdiv %s is not supported in DF or MDF',
                         self.exxdiv)
 

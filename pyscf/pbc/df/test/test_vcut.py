@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import unittest
+from unittest import mock
 import h5py
 import numpy
 from pyscf.pbc import gto, df, scf
@@ -102,6 +103,14 @@ class KnownValues(unittest.TestCase):
                 bands = mf.get_bands(band_kpts, dm_kpts=dm_mf)[0]
                 ref_bands = ref.get_bands(band_kpts, dm_kpts=dm_mf)[0]
                 self.assertLess(abs(bands - ref_bands).max(), 7e-3)
+
+    def test_sanity_check(self):
+        for mydf in (df.GDF(cell, kpts), rsdf.RSGDF(cell, kpts)):
+            mf = scf.KRKS(cell, kpts, xc='pbe0', exxdiv='vcut_sph')
+            mf.with_df = mydf
+            with mock.patch('pyscf.pbc.scf.hf.logger.warn') as warn:
+                mf.check_sanity()
+            warn.assert_not_called()
 
     def test_unsupported(self):
         mydf = df.GDF(cell, kpts)
