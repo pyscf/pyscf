@@ -1,4 +1,7 @@
-''' This example uses `get_bands` for HF band structure calculations using `vcut_sph/ws` potentials.
+''' Band structure calculations using `vcut_sph/ws` potentials.
+
+The first part compares HF band structures. The second part compares RSGDF and
+FFTDF hybrid DFT bands using `exxdiv='vcut_sph'`.
 '''
 
 
@@ -114,3 +117,41 @@ plt.tight_layout()
 
 plt.savefig('band.pdf')
 plt.close(fig)
+
+
+#
+# Hybrid DFT bands with the same Si geometry, 2x2x2 sampling mesh, and
+# high-symmetry path. J uses the ordinary DF tensors; truncated K uses a
+# separate cached tensor set. Only 3D full-range exchange is supported.
+#
+from pyscf.pbc import dft, df
+from pyscf.pbc.df import rsdf
+
+# Keep the same Si geometry and lattice, but use a smaller basis and fewer
+# path points to keep the DF tensor build affordable. Use the original cell,
+# kpts, and kpts_band for production.
+df_cell = gto.M(atom=atom, a=a, basis='gth-szv', pseudo='gth-pade', verbose=4)
+df_cell.mesh = cell.mesh
+df_kpts = df_cell.make_kpts([2, 2, 2])
+kpts_band_df = kpts_band[::10]
+
+kmf = dft.KRKS(df_cell, df_kpts, xc='pbe0', exxdiv='vcut_sph')
+kmf.with_df = rsdf.RSGDF(df_cell, df_kpts).set(auxbasis='weigend')
+kmf.conv_tol = 1e-7
+kmf.kernel()
+
+dm = kmf.make_rdm1()
+rs_bands = kmf.get_bands(kpts_band_df, dm_kpts=dm)[0]
+
+# Evaluate FFTDF bands at the same density to isolate the integral-builder
+# difference. Increase df_cell.mesh to check reciprocal-mesh convergence.
+mf_ref = dft.KRKS(df_cell, df_kpts, xc='pbe0', exxdiv='vcut_sph')
+mf_ref.with_df = df.FFTDF(df_cell, df_kpts)
+mf_ref.with_df.mesh = df_cell.mesh
+fft_bands = mf_ref.get_bands(kpts_band_df, dm_kpts=dm)[0]
+
+print('RSGDF energy: %.12f' % kmf.e_tot)
+print('RSGDF band energies (Eh):\n%s' % rs_bands)
+print('FFTDF band energies (Eh):\n%s' % fft_bands)
+print('Maximum RSGDF/FFTDF band difference: %.3e Eh' %
+      np.max(abs(rs_bands - fft_bands)))
