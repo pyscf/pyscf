@@ -22,6 +22,7 @@
 #include <complex.h>
 #include <assert.h>
 #include "cint.h"
+#include "cint_funcs.h"
 #include "cvhf.h"
 #include "optimizer.h"
 #include "np_helper/np_helper.h"
@@ -35,9 +36,6 @@
 #define GAUNT_LL 0
 #define GAUNT_SS 1
 #define GAUNT_LS 2 // in gaunt_lssl screening, put order to ll, ss, ls
-
-int int2e_spinor();
-int int2e_spsp1spsp2_spinor();
 
 int CVHFrkbllll_prescreen(int *shls, CVHFOpt *opt,
                           int *atm, int *bas, double *env)
