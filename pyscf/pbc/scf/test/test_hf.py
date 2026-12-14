@@ -91,6 +91,18 @@ class KnownValues(unittest.TestCase):
         e0 = mf.kernel()
         self.assertTrue(numpy.allclose(e0,e1))
 
+    def test_rhf_df_vcut_sph(self):
+        kpts = np.zeros((1, 3))
+        for with_df, e_ref in (
+            (pdf.GDF(cell, kpts), -4.2934517388),
+            (pdf.RSGDF(cell, kpts), -4.2934512980),
+        ):
+            mf = pscf.KRHF(cell, kpts, exxdiv='vcut_sph')
+            mf.with_df = with_df.set(auxbasis='weigend')
+            mf.conv_tol = 1e-9
+            mf.kernel()
+            self.assertAlmostEqual(mf.e_tot, e_ref, 7)
+
     def test_rhf_exx_ewald(self):
         self.assertAlmostEqual(mf.e_tot, -4.3511582284698633, 7)
         self.assertTrue(mf.mo_coeff.dtype == numpy.double)

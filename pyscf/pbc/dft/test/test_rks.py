@@ -22,6 +22,7 @@ import numpy as np
 from pyscf import lib
 from pyscf.pbc import gto as pbcgto
 from pyscf.pbc import dft as pbcdft
+from pyscf.pbc import df as pdf
 import pyscf.pbc
 pyscf.pbc.DEBUG = False
 
@@ -153,6 +154,22 @@ class KnownValues(unittest.TestCase):
         mf.exxdiv = 'vcut_sph'
         mf.kernel()
         self.assertAlmostEqual(mf.e_tot, -2.4319699945616375, 7)
+
+    def test_df_vcut_sph(self):
+        kpts = np.zeros((1, 3))
+        mf = pbcdft.KRKS(cell, kpts, xc='pbe0', exxdiv='vcut_sph')
+        mf.with_df = pdf.FFTDF(cell, kpts)
+        mf.with_df.mesh = [21]*3
+        mf.conv_tol = 1e-9
+        mf.kernel()
+        self.assertAlmostEqual(mf.e_tot, -2.4633369797, 7)
+
+        for with_df in (pdf.GDF(cell, kpts), pdf.RSGDF(cell, kpts)):
+            mf = pbcdft.KRKS(cell, kpts, xc='pbe0', exxdiv='vcut_sph')
+            mf.with_df = with_df.set(auxbasis='weigend')
+            mf.conv_tol = 1e-9
+            mf.kernel()
+            self.assertAlmostEqual(mf.e_tot, -2.4824112375, 7)
 
     def test_custom_rsh_df(self):
         mf = pbcdft.RKS(cell).density_fit()
