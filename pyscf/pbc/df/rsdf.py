@@ -294,12 +294,29 @@ cell.dimension=3 with large vacuum.""")
         dfbuilder = _RSGDFBuilder(cell, auxcell, kpts_union)
         dfbuilder.__dict__.update(self.__dict__)
         dfbuilder.kpts = kpts_union
+        kpts_union = dfbuilder.kpts
         j_only = self._j_only or len(kpts_union) == 1
+        kptij_lst = None
+        if self.kpts_band is not None and not j_only:
+            # Keep all sampling pairs for subsequent SCF/post-HF calculations,
+            # but only sampling-band and diagonal pairs for band points.
+            nsamp = len(unique(self.kpts)[0])
+            nband = len(kpts_union) - nsamp
+            si, sj = np.tril_indices(nsamp)
+            bi = np.arange(nsamp, len(kpts_union))
+            ki = np.concatenate((si, np.repeat(bi, nsamp), bi))
+            kj = np.concatenate((sj, np.tile(np.arange(nsamp), nband), bi))
+            kptij_lst = np.stack((kpts_union[ki], kpts_union[kj]), axis=1)
         dfbuilder.make_j3c(cderi, j_only=j_only, dataname=self._dataname,
-                           kptij_lst=None)
+                           kptij_lst=kptij_lst)
         t1 = logger.timer_debug1(self, 'j3c', *t1)
 
     def build(self, j_only=None, with_j3c=True, kpts_band=None):
+        '''Build DF tensors for sampling k-points and requested band points.
+
+        Band points include diagonal and sampling-band pairs, but not pairs
+        between distinct band-only points.
+        '''
         # formatting k-points
         self._kpts_build(kpts_band=kpts_band)
 
@@ -556,8 +573,16 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
                                             kpts[kptj_idx,None,:]], axis=1)
                 kk_idx = kpti_idx * nkpts + kptj_idx
         else:
-            kpti_idx = members_with_wrap_around(cell, kptij_lst[:,0], kpts)
-            kptj_idx = members_with_wrap_around(cell, kptij_lst[:,1], kpts)
+            # Prefer exact k-point matches when equivalent reciprocal-lattice
+            # images are present, as they can have different AO phases.
+            kpt_indices = {tuple(kpt): i for i, kpt in enumerate(kpts)}
+            def index_kpt(kpt):
+                idx = kpt_indices.get(tuple(kpt))
+                if idx is not None:
+                    return idx
+                return members_with_wrap_around(cell, kpt[None], kpts)[0]
+            kpti_idx = np.asarray([index_kpt(kpt) for kpt in kptij_lst[:,0]])
+            kptj_idx = np.asarray([index_kpt(kpt) for kpt in kptij_lst[:,1]])
             ijlst_mapping[kpti_idx * nkpts + kptj_idx] = np.arange(len(kptij_lst))
             kk_idx = kpti_idx * nkpts + kptj_idx
 
@@ -566,7 +591,7 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
         data_version = 'v1'
         if h5py.is_hdf5(cderi_file):
             feri = lib.H5FileWrap(cderi_file, 'a')
-            if 'kpts' in feri:
+            if 'j3c-kptij' in feri:
                 del feri['j3c-kptij']
             if dataname in feri:
                 log.warn(f'Overwritting {dataname} in {cderi_file}.')
