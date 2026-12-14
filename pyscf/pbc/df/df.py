@@ -57,6 +57,7 @@ from pyscf.pbc.lib.kpts import KPoints
 from pyscf.pbc.lib.kpts_helper import (is_zero, gamma_point, member, unique,
                                        KPT_DIFF_TOL)
 from pyscf.pbc.df.gdf_builder import libpbc, _CCGDFBuilder, _CCNucBuilder
+from pyscf.pbc.df import rsdf_builder
 from pyscf.pbc.df.rsdf_builder import _RSGDFBuilder, _RSNucBuilder, LINEAR_DEP_THR
 from pyscf import __config__
 
@@ -157,7 +158,8 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
 
     _keys = {
         'blockdim', 'force_dm_kbuild', 'cell', 'kpts', 'kpts_band', 'eta',
-        'mesh', 'exp_to_discard', 'exxdiv', 'auxcell', 'linear_dep_threshold',
+        'mesh', 'mesh_vcut', 'exp_to_discard', 'exxdiv', 'auxcell',
+        'linear_dep_threshold',
     }
 
     def __init__(self, cell, kpts=None):
@@ -172,6 +174,8 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
 
         self.eta = None
         self.mesh = None
+        # Independent reciprocal mesh for vcut_sph exchange tensors.
+        self.mesh_vcut = None
 
         # exp_to_discard to remove diffused fitting functions. The diffused
         # fitting functions may cause linear dependency in DF metric. Removing
@@ -192,9 +196,14 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
 # If _cderi is specified, the 3C-integral tensor will be read from this file
         self._cderi = None
         self._rsh_df = {}  # Range separated Coulomb DF objects
+        self._vcut_df = None
+        self._vcut_key = None
+        self._kernel_exxdiv = None
+        self._kernel_kpts = None
 
     __getstate__, __setstate__ = lib.generate_pickle_methods(
-            excludes=('_cderi_to_save', '_cderi', '_rsh_df'), reset_state=True)
+            excludes=('_cderi_to_save', '_cderi', '_rsh_df', '_vcut_df',
+                      '_vcut_key'), reset_state=True)
 
     @property
     def auxbasis(self):
@@ -214,6 +223,8 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
         self.auxcell = None
         self._cderi = None
         self._rsh_df = {}
+        self._vcut_df = None
+        self._vcut_key = None
         return self
 
     @property
@@ -272,6 +283,50 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
             log.debug1('    kpts_band = %s', self.kpts_band)
         return self
 
+    def _get_vcut_df(self, kpts_band=None):
+        '''Separate DF tensors for the spherical-truncated exchange kernel.'''
+        mesh = self.mesh_vcut
+        if mesh is None:
+            mesh = self.cell.cutoff_to_mesh(
+                aft.estimate_ke_cutoff(self.cell, self.cell.precision))
+        mesh = tuple(mesh)
+        key = (self.auxbasis, self.exp_to_discard, self.eta, mesh,
+               self.kpts.tobytes(), getattr(self, 'precision_R', None),
+               getattr(self, 'precision_G', None),
+               getattr(self, 'precision_j2c', None),
+               getattr(self, 'omega', None), getattr(self, 'use_bvk', None))
+        if self._vcut_df is None or key != self._vcut_key:
+            from pyscf.pbc.df.rsdf import RSGDF
+            if isinstance(self, RSGDF):
+                vcut = self.copy().reset()
+            else:
+                # The compensated-charge builder expects a real-space full
+                # Coulomb kernel. Use the range-separated builder for the
+                # truncated operator instead of subtracting singular kernels.
+                vcut = RSGDF(self.cell, self.kpts)
+                vcut.auxbasis = self.auxbasis
+                vcut.exp_to_discard = self.exp_to_discard
+                vcut.linear_dep_threshold = self.linear_dep_threshold
+                vcut.max_memory = self.max_memory
+            vcut._kernel_exxdiv = 'vcut_sph'
+            vcut._kernel_kpts = self.kpts
+            vcut._dataname = 'j3c-vcut'
+            vcut._cderi_to_save = lib.NamedTemporaryFile(dir=lib.param.TMPDIR)
+            vcut._cderi = None
+            vcut._j_only = False
+            vcut._vcut_df = None
+            vcut.kpts_band = None
+            vcut.mesh = mesh
+            if hasattr(vcut, 'mesh_compact'):
+                vcut.mesh_compact = mesh
+                vcut.mesh_j2c = mesh
+            self._vcut_df = vcut
+            self._vcut_key = key
+        kdf = self._vcut_df
+        if not kdf.has_kpts(kpts_band):
+            kdf.build(j_only=False, kpts_band=kpts_band)
+        return kdf
+
     def build(self, j_only=None, with_j3c=True, kpts_band=None):
         if j_only is not None:
             self._j_only = j_only
@@ -293,9 +348,13 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
         # that the integral code leaves partially unfilled.
         if self.kpts_band is None:
             kpts_union = self.kpts
+        elif self._kernel_exxdiv == 'vcut_sph':
+            kpts_union = rsdf_builder._unique_kpts(
+                numpy.vstack([self.kpts, self.kpts_band]))[0]
         else:
             kpts_union = unique(numpy.vstack([self.kpts, self.kpts_band]))[0]
-        j_only = self._j_only or len(kpts_union) == 1
+        j_only = ((self._j_only or len(kpts_union) == 1) and
+                  self._kernel_exxdiv != 'vcut_sph')
 
         # Charge normalization makes charge-compensated DF integrals simpler.
         # However, it gives compact auxiliary functions much larger
@@ -315,6 +374,8 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
         dfbuilder.eta = self.eta
         dfbuilder.mesh = self.mesh
         dfbuilder.linear_dep_threshold = self.linear_dep_threshold
+        dfbuilder._kernel_exxdiv = self._kernel_exxdiv
+        dfbuilder._kernel_kpts = self._kernel_kpts
 
         if with_j3c and self._cderi_to_save is not None:
             if isinstance(self._cderi_to_save, str):
@@ -336,8 +397,13 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
 
             t1 = (logger.process_clock(), logger.perf_counter())
             self._cderi = cderi
+            kptij_lst = None
+            if (self._kernel_exxdiv == 'vcut_sph' and
+                    self.kpts_band is not None and not j_only):
+                nsamp = len(rsdf_builder._unique_kpts(self.kpts)[0])
+                kptij_lst = rsdf_builder._band_kptij_lst(kpts_union, nsamp)
             dfbuilder.make_j3c(cderi, j_only=j_only, dataname=self._dataname,
-                               kptij_lst=None)
+                               kptij_lst=kptij_lst)
 
             t1 = logger.timer_debug1(self, 'j3c', *t1)
         return self
@@ -487,6 +553,39 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
     # post-HF methods.
     def get_jk(self, dm, hermi=1, kpts=None, kpts_band=None,
                with_j=True, with_k=True, omega=None, exxdiv=None):
+        '''Build Coulomb and exchange matrices.
+
+        ``exxdiv='vcut_sph'`` uses separate range-separated DF tensors for
+        full-range exchange in 3D systems. ``mesh_vcut`` controls their
+        reciprocal mesh; J and the ordinary DF cache are unchanged.
+        Range-separated functionals do not support this truncation yet.
+        '''
+        if exxdiv == 'vcut_sph':
+            if omega is not None and omega != 0:
+                raise NotImplementedError('vcut_sph exchange for range-separated '
+                                          'functionals is not implemented')
+            if self.cell.dimension != 3:
+                raise NotImplementedError('vcut_sph exchange requires a 3D cell')
+            kpts, is_single_kpt = _check_kpts(self, kpts)
+            if with_k:
+                kdf = self._get_vcut_df(kpts_band)
+                if is_single_kpt:
+                    vk = df_jk.get_jk(kdf, dm, hermi, kpts[0], kpts_band,
+                                      with_j=False, exxdiv=None)[1]
+                else:
+                    vk = df_jk.get_k_kpts(kdf, dm, hermi, kpts, kpts_band, None)
+            else:
+                vk = None
+            if with_j:
+                if is_single_kpt:
+                    vj = df_jk.get_jk(self, dm, hermi, kpts[0], kpts_band,
+                                      with_k=False)[0]
+                else:
+                    vj = df_jk.get_j_kpts(self, dm, hermi, kpts, kpts_band)
+            else:
+                vj = None
+            return vj, vk
+
         if omega is not None and omega != 0:  # J/K for RSH functionals
             cell = self.cell
             # * AFT is computationally more efficient than GDF if the Coulomb

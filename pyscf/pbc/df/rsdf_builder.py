@@ -32,6 +32,7 @@ import sys
 import ctypes
 import warnings
 import tempfile
+import types
 import numpy as np
 import scipy.linalg
 import h5py
@@ -55,6 +56,29 @@ INDEX_MIN = -10000
 LINEAR_DEP_THR = getattr(__config__, 'pbc_df_df_DF_lindep', 1e-10)
 # Threshold of steep bases and local bases
 RCUT_THRESHOLD = getattr(__config__, 'pbc_scf_rsjk_rcut_threshold', 1.0)
+
+
+def _unique_kpts(kpts):
+    '''Unique k-points without merging arbitrarily close band points.'''
+    kpts = np.asarray(kpts).reshape(-1, 3)
+    _, idx, inverse = np.unique(kpts.round(12), axis=0,
+                                return_index=True, return_inverse=True)
+    order = idx.argsort()
+    rank = np.empty(len(order), dtype=int)
+    rank[order] = np.arange(len(order))
+    return kpts[idx[order]], idx[order], rank[inverse]
+
+
+def _band_kptij_lst(kpts, nsamp):
+    '''Sampling pairs plus sampling-band and diagonal band pairs.'''
+    nkpts = len(kpts)
+    si, sj = np.tril_indices(nsamp)
+    bi = np.arange(nsamp, nkpts)
+    ki = np.concatenate((si, np.repeat(np.arange(nsamp), len(bi)),
+                         np.repeat(bi, nsamp), bi))
+    kj = np.concatenate((sj, np.tile(bi, nsamp),
+                         np.tile(np.arange(nsamp), len(bi)), bi))
+    return np.stack((kpts[ki], kpts[kj]), axis=1)
 
 
 class _RSGDFBuilder(Int3cBuilder):
@@ -191,7 +215,21 @@ class _RSGDFBuilder(Int3cBuilder):
         log.timer_debug1('initializing supmol', *cpu0)
         return self
 
-    weighted_coulG = aft.weighted_coulG
+    _kernel_exxdiv = None
+    _kernel_kpts = None
+
+    def weighted_coulG(self, kpt=np.zeros(3), exx=False, mesh=None, omega=None):
+        if self._kernel_exxdiv == 'vcut_sph' and (omega is None or omega >= 0):
+            cell = self.cell
+            if mesh is None:
+                mesh = self.mesh
+            Gv, Gvbase, kws = cell.get_Gv_weights(mesh)
+            # The cutoff radius is defined by the sampling mesh, not by the
+            # additional band points stored in self.kpts.
+            mf = types.SimpleNamespace(kpts=self._kernel_kpts)
+            coulG = pbctools.get_coulG(cell, kpt, 'vcut_sph', mf, mesh, Gv)
+            return coulG * kws
+        return aft.weighted_coulG(self, kpt, exx, mesh, omega)
 
     def weighted_coulG_LR(self, kpt=np.zeros(3), exx=False, mesh=None):
         # The long range part Coulomb kernel has to be computed as the
@@ -856,6 +894,9 @@ class _RSGDFBuilder(Int3cBuilder):
             yield uniq_kpts[0], kpt_ii_idx, cd_j2c
 
         else:
+            if self._kernel_exxdiv == 'vcut_sph':
+                yield from self._gen_vcut_kpts_groups(h5swap, kk_idx)
+                return
             enable_t_rev_sym = kk_idx is None
             kpt_ij_iters = list(kk_adapted_iter(cell, kpts, kk_idx, enable_t_rev_sym))
             j2c_uniq_kpts = np.asarray([s[0] for s in kpt_ij_iters])
@@ -893,6 +934,51 @@ class _RSGDFBuilder(Int3cBuilder):
                 # uniq_kpts[k_conj]), conj-symmetry in j2c is imposed.
                 yield -kpt, kpt_ji_idx, _conj_j2c(cd_j2c)
 
+    def _gen_vcut_kpts_groups(self, h5swap, kk_idx=None):
+        '''Group transfer vectors without rounding small nonzero q to zero.'''
+        cell = self.cell
+        kpts = self.kpts
+        nkpts = len(kpts)
+        if kk_idx is None:
+            kk_idx = np.arange(nkpts * nkpts, dtype=np.int32)
+        kk_idx = np.asarray(kk_idx, dtype=np.int32)
+        dk = (kpts[None,:,:] - kpts[:,None,:]).reshape(-1, 3)[kk_idx]
+        scaled = cell.get_scaled_kpts(dk)
+        scaled -= scaled.round()
+        _, uniq_idx, inverse = np.unique(scaled.round(12), axis=0,
+                                        return_index=True, return_inverse=True)
+        uniq_kpts = np.dot(scaled[uniq_idx], cell.reciprocal_vectors())
+        j2cs = self.get_2c2e(uniq_kpts)
+        for k, j2c in enumerate(j2cs):
+            h5swap[f'j2c/{k}'] = j2c
+
+        conj_lookup = {tuple(kpt): k for k, kpt in enumerate(
+            np.round(-scaled[uniq_idx], 12))}
+        seen = set()
+        for k, q in enumerate(uniq_kpts):
+            if k in seen:
+                continue
+            # A reciprocal lattice image has a different AO phase and cannot
+            # use the real, packed three-center integrals of q=0.
+            if is_zero(q) and not is_zero(dk[uniq_idx[k]]):
+                raise NotImplementedError('vcut_sph exchange at a reciprocal '
+                                          'lattice image of a sampling k-point')
+            self_conj = is_zero(q)
+            j2c = h5swap[f'j2c/{k}']
+            if self_conj:
+                j2c = np.asarray(j2c).real
+            pair_idx = kk_idx[inverse == k]
+            cd_j2c = self.decompose_j2c(j2c)
+            yield q, pair_idx, cd_j2c
+            seen.add(k)
+            if self_conj:
+                continue
+            kc = conj_lookup.get(tuple(np.round(-scaled[uniq_idx[k]], 12)))
+            if kc is not None and kc != k:
+                pair_idx = kk_idx[inverse == kc]
+                yield -q, pair_idx, _conj_j2c(cd_j2c)
+                seen.add(kc)
+
     def make_j3c(self, cderi_file, intor='int3c2e', aosym='s2', comp=None,
                  j_only=False, dataname='j3c', shls_slice=None, kptij_lst=None):
         if self.rs_cell is None:
@@ -915,8 +1001,16 @@ class _RSGDFBuilder(Int3cBuilder):
                 warnings.warn('rsdf_builder does not support aosym="s2" for '
                               'custom kptij_lst')
                 aosym = 's1'
-            ki_idx = members_with_wrap_around(cell, kptij_lst[:,0], kpts)
-            kj_idx = members_with_wrap_around(cell, kptij_lst[:,1], kpts)
+            if self._kernel_exxdiv == 'vcut_sph':
+                kpt_indices = {tuple(kpt.round(12)): i
+                               for i, kpt in enumerate(kpts)}
+                ki_idx = np.asarray([kpt_indices[tuple(kpt.round(12))]
+                                     for kpt in kptij_lst[:,0]])
+                kj_idx = np.asarray([kpt_indices[tuple(kpt.round(12))]
+                                     for kpt in kptij_lst[:,1]])
+            else:
+                ki_idx = members_with_wrap_around(cell, kptij_lst[:,0], kpts)
+                kj_idx = members_with_wrap_around(cell, kptij_lst[:,1], kpts)
             if ki_idx.size != len(kptij_lst) or kj_idx.size != len(kptij_lst):
                 msg = f'some k-points in kptij_lst are not found in {self}.kpts'
                 raise RuntimeError(msg)

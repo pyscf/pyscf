@@ -78,7 +78,7 @@ class RSGDF(GDF):
     _keys = {
         'use_bvk', 'precision_R', 'precision_G', 'npw_max', '_omega_min',
         'omega', 'ke_cutoff', 'mesh_compact', 'omega_j2c', 'mesh_j2c',
-        'precision_j2c', 'j2c_eig_always', 'kpts',
+        'precision_j2c', 'j2c_eig_always', 'kpts', 'mesh_vcut',
     }
 
     def weighted_coulG(self, kpt=np.zeros(3), exx=False, mesh=None, omega=None):
@@ -289,24 +289,32 @@ cell.dimension=3 with large vacuum.""")
 
         if self.kpts_band is None:
             kpts_union = self.kpts
+        elif self._kernel_exxdiv == 'vcut_sph':
+            kpts_union = rsdf_builder._unique_kpts(
+                np.vstack([self.kpts, self.kpts_band]))[0]
         else:
             kpts_union = unique(np.vstack([self.kpts, self.kpts_band]))[0]
         dfbuilder = _RSGDFBuilder(cell, auxcell, kpts_union)
         dfbuilder.__dict__.update(self.__dict__)
         dfbuilder.kpts = kpts_union
         kpts_union = dfbuilder.kpts
-        j_only = self._j_only or len(kpts_union) == 1
+        j_only = ((self._j_only or len(kpts_union) == 1) and
+                  self._kernel_exxdiv != 'vcut_sph')
         kptij_lst = None
         if self.kpts_band is not None and not j_only:
             # Keep all sampling pairs for subsequent SCF/post-HF calculations,
             # but only sampling-band and diagonal pairs for band points.
-            nsamp = len(unique(self.kpts)[0])
-            nband = len(kpts_union) - nsamp
-            si, sj = np.tril_indices(nsamp)
-            bi = np.arange(nsamp, len(kpts_union))
-            ki = np.concatenate((si, np.repeat(bi, nsamp), bi))
-            kj = np.concatenate((sj, np.tile(np.arange(nsamp), nband), bi))
-            kptij_lst = np.stack((kpts_union[ki], kpts_union[kj]), axis=1)
+            if self._kernel_exxdiv == 'vcut_sph':
+                nsamp = len(rsdf_builder._unique_kpts(self.kpts)[0])
+                kptij_lst = rsdf_builder._band_kptij_lst(kpts_union, nsamp)
+            else:
+                nsamp = len(unique(self.kpts)[0])
+                nband = len(kpts_union) - nsamp
+                si, sj = np.tril_indices(nsamp)
+                bi = np.arange(nsamp, len(kpts_union))
+                ki = np.concatenate((si, np.repeat(bi, nsamp), bi))
+                kj = np.concatenate((sj, np.tile(np.arange(nsamp), nband), bi))
+                kptij_lst = np.stack((kpts_union[ki], kpts_union[kj]), axis=1)
         dfbuilder.make_j3c(cderi, j_only=j_only, dataname=self._dataname,
                            kptij_lst=kptij_lst)
         t1 = logger.timer_debug1(self, 'j3c', *t1)
@@ -420,6 +428,9 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
                 j2c[k] -= qaux2 * g0_j2c
             # long-range part via aft
             coulG_lr = self.weighted_coulG(kpt, mesh=mesh_j2c, omega=omega_j2c)
+            if self._kernel_exxdiv == 'vcut_sph':
+                coulG_lr -= self.weighted_coulG(kpt, mesh=mesh_j2c,
+                                                omega=-omega_j2c)
             for p0, p1 in lib.prange(0, ngrids, blksize):
                 auxG = ft_ao.ft_ao(auxcell, Gv[p0:p1], None, b, gxyz[p0:p1], Gvbase, kpt).T
                 auxGR = np.asarray(auxG.real, order='C')
@@ -471,6 +482,8 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
         shls_slice = (0, auxcell.nbas)
         auxG = ft_ao.ft_ao(auxcell, Gv, shls_slice, b, gxyz, Gvbase, kpt).T
         wcoulG_lr = self.weighted_coulG(kpt, mesh=mesh, omega=self.omega)
+        if self._kernel_exxdiv == 'vcut_sph':
+            wcoulG_lr -= self.weighted_coulG(kpt, mesh=mesh, omega=-self.omega)
         auxG *= wcoulG_lr
         Gaux = lib.transpose(auxG)
         GauxR = np.asarray(Gaux.real, order='C')

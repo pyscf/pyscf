@@ -133,8 +133,6 @@ class _CCGDFBuilder(rsdf_builder._RSGDFBuilder):
         log.timer_debug1('initializing supmol', *cpu0)
         return self
 
-    weighted_coulG = aft.weighted_coulG
-
     def get_2c2e(self, uniq_kpts):
         fused_cell = self.fused_cell
         auxcell = self.auxcell
