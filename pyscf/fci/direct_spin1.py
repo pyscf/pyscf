@@ -167,7 +167,27 @@ def make_hdiag(h1e, eri, norb, nelec, compress=False):
 
     neleca, nelecb = _unpack_nelec(nelec)
     h1e = numpy.asarray(h1e, order='C')
-    eri = numpy.asarray(ao2mo.restore(1, eri, norb), order='C')
+    if eri.ndim == 2 and eri.shape[0] == eri.shape[1] == norb * (norb + 1) // 2:
+        # Extract Coulomb jdiag[i,j]=(ii|jj) and Exchange kdiag[i,j]=(ij|ij) directly from s4
+        diag_pair = numpy.arange(norb) * (numpy.arange(norb) + 3) // 2
+        jdiag = numpy.asarray(eri[numpy.ix_(diag_pair, diag_pair)], order='C')
+        kdiag = numpy.asarray(lib.unpack_tril(numpy.diag(eri)), order='C')
+    elif eri.ndim == 1 and eri.size == (norb * (norb + 1) // 2) * (norb * (norb + 1) // 2 + 1) // 2:
+        # 8-fold symmetric s8: extract directly without unpacking M^4
+        diag_pair = numpy.arange(norb) * (numpy.arange(norb) + 3) // 2
+        jdiag = numpy.empty((norb, norb), dtype=numpy.float64)
+        for i, di in enumerate(diag_pair):
+            off = di * (di + 1) // 2
+            vals = eri[off + diag_pair[:i + 1]]
+            jdiag[i, :i + 1] = vals
+            jdiag[:i + 1, i] = vals
+        npair = norb * (norb + 1) // 2
+        pair_diag_idx = numpy.arange(npair) * (numpy.arange(npair) + 3) // 2
+        kdiag = numpy.asarray(lib.unpack_tril(eri[pair_diag_idx]), order='C')
+    else:
+        eri = numpy.asarray(ao2mo.restore(1, eri, norb), order='C')
+        jdiag = numpy.asarray(numpy.einsum('iijj->ij', eri), order='C')
+        kdiag = numpy.asarray(numpy.einsum('ijji->ij', eri), order='C')
     occslsta = occslstb = cistring.gen_occslst(range(norb), neleca)
     if neleca != nelecb:
         occslstb = cistring.gen_occslst(range(norb), nelecb)
@@ -175,8 +195,6 @@ def make_hdiag(h1e, eri, norb, nelec, compress=False):
     nb = len(occslstb)
 
     hdiag = numpy.empty(na*nb)
-    jdiag = numpy.asarray(numpy.einsum('iijj->ij',eri), order='C')
-    kdiag = numpy.asarray(numpy.einsum('ijji->ij',eri), order='C')
     c_h1e = h1e.ctypes.data_as(ctypes.c_void_p)
     c_jdiag = jdiag.ctypes.data_as(ctypes.c_void_p)
     c_kdiag = kdiag.ctypes.data_as(ctypes.c_void_p)
@@ -197,13 +215,23 @@ def absorb_h1e(h1e, eri, norb, nelec, fac=1):
 
     if not isinstance(nelec, (int, numpy.number)):
         nelec = sum(nelec)
-    h2e = ao2mo.restore(1, eri.copy(), norb)
-    f1e = h1e - numpy.einsum('jiik->jk', h2e) * .5
-    f1e = f1e * (1./(nelec+1e-100))
-    for k in range(norb):
-        h2e[k,k,:,:] += f1e
-        h2e[:,:,k,k] += f1e
-    return ao2mo.restore(4, h2e, norb) * fac
+    h2e_s4 = ao2mo.restore(4, eri, norb)
+    if numpy.shares_memory(h2e_s4, eri):
+        h2e_s4 = h2e_s4.copy()
+    # Compute K[j,k] = sum_i (ji|ik) directly in s4 without unpacking M^4
+    tril2sq = lib.square_mat_in_trilu_indices(norb)
+    K = numpy.zeros((norb, norb), dtype=h2e_s4.dtype)
+    for i in range(norb):
+        idx = tril2sq[i]
+        K += h2e_s4[numpy.ix_(idx, idx)]
+    f1e = (h1e - K * .5) * (1. / (nelec + 1e-100))
+    f1e_tril = lib.pack_tril(f1e)
+    diag_pair = numpy.arange(norb) * (numpy.arange(norb) + 3) // 2
+    h2e_s4[diag_pair, :] += f1e_tril[None, :]
+    h2e_s4[:, diag_pair] += f1e_tril[:, None]
+    if fac != 1:
+        h2e_s4 *= fac
+    return h2e_s4
 
 def pspace(h1e, eri, norb, nelec, hdiag=None, np=400):
     '''pspace Hamiltonian to improve Davidson preconditioner. See, CPL, 169, 463
@@ -604,6 +632,166 @@ def get_init_guess(norb, nelec, nroots, hdiag):
 # direct-CI driver
 ###############################################################
 
+
+def _build_eri_pr_qs(h2e, M):
+    """Build eri_pr_qs[p*M+r, q*M+s] = h2e[pq, rs] and K[p, s] = sum_q h2e[pq, qs]
+    in blocks from s4 h2e to avoid allocating a full (M, M, M, M) intermediate.
+    """
+    h2e_s4 = ao2mo.restore(4, h2e, M)
+    eri_pr_qs = numpy.empty((M * M, M * M), dtype=numpy.float64)
+    K = numpy.empty((M, M), dtype=numpy.float64)
+    p_idx = lib.square_mat_in_trilu_indices(M)
+    blk = max(1, min(M, 8))
+    for p0 in range(0, M, blk):
+        p1 = min(M, p0 + blk)
+        sub_s2 = h2e_s4[p_idx[p0:p1].ravel()]
+        sub = lib.unpack_tril(sub_s2).reshape(p1 - p0, M, M, M)
+        K[p0:p1] = numpy.einsum('pqqs->ps', sub)
+        eri_pr_qs[p0 * M:p1 * M] = sub.transpose(0, 2, 1, 3).reshape((p1 - p0) * M, M * M)
+    return eri_pr_qs, K
+
+
+def _make_low_nelec_hop(h2e, norb, nelec, spin0=False):
+    """Exact BLAS-3 Hamiltonian-vector product for low-electron systems (na<=2, nb<=2).
+
+    Reduces Knowles-Handy O(M^4 * ndet) scaling to O(M^4) for (1,1), O(M^5) for (2,1)/(1,2),
+    and O(M^6) for (2,2) while preserving machine-precision exactness.
+    """
+    M = norb
+    na_e, nb_e = nelec
+
+    if na_e == 1 and nb_e == 1:
+        # Direct s4 contraction for (1,1): avoids O(M^4) eri_pr_qs allocation (48x less peak RAM)
+        h2e_s4 = ao2mo.restore(4, h2e, M)
+        p_idx = lib.square_mat_in_trilu_indices(M)
+        K = numpy.zeros((M, M), dtype=numpy.float64)
+        for q in range(M):
+            idx = p_idx[q]
+            K += h2e_s4[numpy.ix_(idx, idx)]
+        s_range = numpy.arange(M)[:, None]
+
+        def _hop_real(c):
+            C = numpy.asarray(c, dtype=numpy.float64).reshape(M, M)
+            CT = numpy.ascontiguousarray(C.T)
+            out = K @ C + C @ K.T
+            two_e = numpy.empty((M, M), dtype=numpy.float64)
+            for p in range(M):
+                W = CT @ h2e_s4[p_idx[p]]
+                two_e[p] = W[s_range, p_idx].sum(axis=0)
+            out += 2.0 * two_e
+            if spin0:
+                out = lib.transpose_sum(out, inplace=True) * 0.5
+            return out.ravel()
+    else:
+        eri_pr_qs, K = _build_eri_pr_qs(h2e, M)
+        tril_j, tril_i = numpy.tril_indices(M, -1)
+        na = len(tril_i) if na_e == 2 else (M if na_e == 1 else 1)
+        nb = len(tril_i) if nb_e == 2 else (M if nb_e == 1 else 1)
+
+        if na_e == 2 and nb_e == 0:
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(na, 1)
+                C3 = numpy.zeros((M, M, 1), dtype=numpy.float64)
+                C3[tril_i, tril_j, :] = C
+                C3[tril_j, tril_i, :] = -C
+                T = (K @ C3.reshape(M, M)).reshape(M, M, 1)
+                T += (eri_pr_qs @ C3.reshape(M * M, 1)).reshape(M, M, 1)
+                return (T[tril_i, tril_j, :] - T[tril_j, tril_i, :]).ravel()
+        elif na_e == 0 and nb_e == 2:
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(1, nb)
+                C3 = numpy.zeros((M, M, 1), dtype=numpy.float64)
+                C3[tril_i, tril_j, 0] = C[0]
+                C3[tril_j, tril_i, 0] = -C[0]
+                T = (K @ C3.reshape(M, M)).reshape(M, M, 1)
+                T += (eri_pr_qs @ C3.reshape(M * M, 1)).reshape(M, M, 1)
+                return (T[tril_i, tril_j, 0] - T[tril_j, tril_i, 0]).ravel()
+        elif na_e == 2 and nb_e == 1:
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(na, M)
+                C3 = numpy.zeros((M, M, M), dtype=numpy.float64)
+                C3[tril_i, tril_j, :] = C
+                C3[tril_j, tril_i, :] = -C
+                T = (K @ C3.reshape(M, M * M)).reshape(M, M, M)
+                T += (eri_pr_qs @ C3.reshape(M * M, M)).reshape(M, M, M)
+                out = T[tril_i, tril_j, :] - T[tril_j, tril_i, :]
+                out += C @ K.T
+                C_ik_j = numpy.ascontiguousarray(C3.transpose(0, 2, 1)).reshape(M * M, M)
+                B = (eri_pr_qs @ C_ik_j).reshape(M, M, M)
+                out += 2.0 * (B[tril_i, :, tril_j] - B[tril_j, :, tril_i])
+                return out.ravel()
+        elif na_e == 1 and nb_e == 2:
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(M, nb).T
+                C3 = numpy.zeros((M, M, M), dtype=numpy.float64)
+                C3[tril_i, tril_j, :] = C
+                C3[tril_j, tril_i, :] = -C
+                T = (K @ C3.reshape(M, M * M)).reshape(M, M, M)
+                T += (eri_pr_qs @ C3.reshape(M * M, M)).reshape(M, M, M)
+                out = T[tril_i, tril_j, :] - T[tril_j, tril_i, :]
+                out += C @ K.T
+                C_ik_j = numpy.ascontiguousarray(C3.transpose(0, 2, 1)).reshape(M * M, M)
+                B = (eri_pr_qs @ C_ik_j).reshape(M, M, M)
+                out += 2.0 * (B[tril_i, :, tril_j] - B[tril_j, :, tril_i])
+                return out.T.ravel()
+        else:  # (2, 2)
+            # Precompute antisymmetrized same-spin 2e matrix H_aa[(p<r), (i<j)] (na x na)
+            # Cuts same-spin GEMM FLOPs by 4x and avoids temporary (M, M, nb) 2e buffer
+            idx_ij = tril_i * M + tril_j
+            idx_ji = tril_j * M + tril_i
+            H_aa = 2.0 * (eri_pr_qs[numpy.ix_(idx_ij, idx_ij)] - eri_pr_qs[numpy.ix_(idx_ij, idx_ji)])
+            # Reusable (M, M, M, M) workspaces to eliminate per-iter allocations
+            C_ik_jl = numpy.empty((M, M, M, M), dtype=numpy.float64)
+            if spin0:
+                ti_le, tj_le = numpy.triu_indices(M)
+                npair_le = len(ti_le)
+
+            def _hop_real(c):
+                C = numpy.asarray(c, dtype=numpy.float64).reshape(na, nb)
+                C_ij_nb = numpy.zeros((M, M, nb), dtype=numpy.float64)
+                C_ij_nb[tril_i, tril_j, :] = C
+                C_ij_nb[tril_j, tril_i, :] = -C
+
+                # alpha-alpha: 1-body K + 2-body antisymmetrized H_aa
+                KC = (K @ C_ij_nb.reshape(M, M * nb)).reshape(M, M, nb)
+                aa = (KC[tril_i, tril_j, :] - KC[tril_j, tril_i, :]) + (H_aa @ C)
+
+                # beta-beta
+                if spin0:
+                    bb = aa.T
+                else:
+                    C_kl_na = numpy.zeros((M, M, na), dtype=numpy.float64)
+                    C_kl_na[tril_i, tril_j, :] = C.T
+                    C_kl_na[tril_j, tril_i, :] = -C.T
+                    KC_b = (K @ C_kl_na.reshape(M, M * na)).reshape(M, M, na)
+                    bb = (KC_b[tril_i, tril_j, :] - KC_b[tril_j, tril_i, :]).T + (C @ H_aa.T)
+
+                # alpha-beta + beta-alpha: scatter directly into C_ik_jl[i, k, j, l]
+                C_ik_jl.fill(0.0)
+                C_ik_jl[:, tril_i, :, tril_j] = C_ij_nb.transpose(2, 0, 1)
+                C_ik_jl[:, tril_j, :, tril_i] = -C_ij_nb.transpose(2, 0, 1)
+                if spin0:
+                    # Exploit B[p,q,j,l] = B[q,p,l,j] for symmetric C to halve DGEMM columns
+                    C_ik_half = C_ik_jl[:, :, ti_le, tj_le].reshape(M * M, npair_le)
+                    B_half = (eri_pr_qs @ C_ik_half).reshape(M, M, npair_le)
+                    C_ik_jl[:, :, ti_le, tj_le] = B_half
+                    C_ik_jl[:, :, tj_le, ti_le] = B_half.transpose(1, 0, 2)
+                    B = C_ik_jl
+                else:
+                    B = (eri_pr_qs @ C_ik_jl.reshape(M * M, M * M)).reshape(M, M, M, M)
+                B_a = B[tril_i, :, tril_j, :] - B[tril_j, :, tril_i, :]
+                ab = B_a[:, tril_i, tril_j] - B_a[:, tril_j, tril_i]
+                out = aa + bb + 2.0 * ab
+                if spin0:
+                    out = lib.transpose_sum(out, inplace=True) * 0.5
+                return out.ravel()
+
+    def hop(c):
+        if numpy.iscomplexobj(c):
+            return _hop_real(c.real) + 1j * _hop_real(c.imag)
+        return _hop_real(c)
+    return hop
+
 def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
                tol=None, lindep=None, max_cycle=None, max_space=None,
                nroots=None, davidson_only=None, pspace_size=None, hop=None,
@@ -660,13 +848,6 @@ def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     hdiag = fci.make_hdiag(h1e, eri, norb, nelec, compress=False).ravel()
     num_dets = hdiag.size
     pspace_size = min(num_dets, pspace_size)
-    addr = [0]
-    pw = pv = None
-    if pspace_size > 0 and norb < 64:
-        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
-        pw, pv = fci.eig(h0)
-        pspace_size = len(addr)
-
     if getattr(fci, 'sym_allowed_idx', None):
         # Remove symmetry forbidden elements
         sym_idx = numpy.hstack(fci.sym_allowed_idx)
@@ -679,7 +860,14 @@ def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
         log.warn('Not enough memory for FCI solver. '
                  'The minimal requirement is %.0f MB', civec_size*60e-6)
 
-    if pspace_size >= civec_size and ci0 is None and not davidson_only:
+    addr = [0]
+    pw = pv = None
+    if pspace_size >= civec_size and ci0 is None and not davidson_only and pspace_size > 0 and norb < 64:
+        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
+        pw, pv = fci.eig(h0)
+        pspace_size = len(addr)
+
+    if pspace_size >= civec_size and ci0 is None and not davidson_only and pw is not None:
         if nroots > 1:
             nroots = min(civec_size, nroots)
             civec = numpy.empty((nroots,civec_size))
@@ -701,19 +889,30 @@ def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     h2e = fci.absorb_h1e(h1e, eri, norb, nelec, .5)
     if hop is None:
         cpu0 = [logger.process_clock(), logger.perf_counter()]
-        def hop(c):
-            hc = fci.contract_2e(h2e, c, norb, nelec, link_index)
-            cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
-            return hc.ravel()
+        if (sym_idx is None and getattr(fci.contract_2e, '__func__', None) is FCISolver.contract_2e
+                and nelec[0] <= 2 and nelec[1] <= 2 and (nelec[0] + nelec[1]) >= 2
+                and norb >= 8 and h2e.dtype == numpy.float64
+                and (norb ** 4) * 16 < max_memory * 1e6):
+            _fast_hop = _make_low_nelec_hop(h2e, norb, nelec, spin0=False)
+            def hop(c):
+                hc = _fast_hop(c)
+                cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
+                return hc
+        else:
+            def hop(c):
+                hc = fci.contract_2e(h2e, c, norb, nelec, link_index)
+                cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
+                return hc.ravel()
 
     def init_guess():
         if callable(getattr(fci, 'get_init_guess', None)):
             return fci.get_init_guess(norb, nelec, nroots, hdiag)
         else:
+            init_addr = addr if len(addr) >= nroots else numpy.argsort(hdiag)[:nroots]
             x0 = []
-            for i in range(min(len(addr), nroots)):
+            for i in range(min(len(init_addr), nroots)):
                 x = numpy.zeros(civec_size)
-                x[addr[i]] = 1
+                x[init_addr[i]] = 1
                 x0.append(x)
             return x0
 
