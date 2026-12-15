@@ -74,10 +74,8 @@ def _band_kptij_lst(kpts, nsamp):
     nkpts = len(kpts)
     si, sj = np.tril_indices(nsamp)
     bi = np.arange(nsamp, nkpts)
-    ki = np.concatenate((si, np.repeat(np.arange(nsamp), len(bi)),
-                         np.repeat(bi, nsamp), bi))
-    kj = np.concatenate((sj, np.tile(bi, nsamp),
-                         np.tile(np.arange(nsamp), len(bi)), bi))
+    ki = np.concatenate((si, np.repeat(bi, nsamp), bi))
+    kj = np.concatenate((sj, np.tile(np.arange(nsamp), len(bi)), bi))
     return np.stack((kpts[ki], kpts[kj]), axis=1)
 
 
@@ -224,10 +222,17 @@ class _RSGDFBuilder(Int3cBuilder):
             if mesh is None:
                 mesh = self.mesh
             Gv, Gvbase, kws = cell.get_Gv_weights(mesh)
+            # vcut_sph(Q) = 4*pi/Q^2 * (1-cos(Q*Rc)), with the finite
+            # Q=0 limit 2*pi*Rc^2 (PRB 77, 193110). RSGDF evaluates the
+            # real-space SR part analytically and adds this reciprocal
+            # remainder after subtracting the reciprocal SR kernel:
+            #   v_sph = v_SR^real + (v_sph^rec - v_SR^rec).
             # The cutoff radius is defined by the sampling mesh, not by the
-            # additional band points stored in self.kpts.
+            # additional band points stored in self.kpts. omega=0 makes the
+            # full-range assumption explicit even if cell.omega is set.
             mf = types.SimpleNamespace(kpts=self._kernel_kpts)
-            coulG = pbctools.get_coulG(cell, kpt, 'vcut_sph', mf, mesh, Gv)
+            coulG = pbctools.get_coulG(cell, kpt, 'vcut_sph', mf, mesh, Gv,
+                                       omega=0)
             return coulG * kws
         return aft.weighted_coulG(self, kpt, exx, mesh, omega)
 
@@ -960,10 +965,12 @@ class _RSGDFBuilder(Int3cBuilder):
                 continue
             # A reciprocal lattice image has a different AO phase and cannot
             # use the real, packed three-center integrals of q=0.
-            if is_zero(q) and not is_zero(dk[uniq_idx[k]]):
+            q_is_zero = abs(q).sum() < 1e-12
+            if q_is_zero and not np.all(
+                    np.abs(dk[inverse == k]).sum(axis=1) < 1e-12):
                 raise NotImplementedError('vcut_sph exchange at a reciprocal '
                                           'lattice image of a sampling k-point')
-            self_conj = is_zero(q)
+            self_conj = q_is_zero
             j2c = h5swap[f'j2c/{k}']
             if self_conj:
                 j2c = np.asarray(j2c).real
@@ -1001,16 +1008,8 @@ class _RSGDFBuilder(Int3cBuilder):
                 warnings.warn('rsdf_builder does not support aosym="s2" for '
                               'custom kptij_lst')
                 aosym = 's1'
-            if self._kernel_exxdiv == 'vcut_sph':
-                kpt_indices = {tuple(kpt.round(12)): i
-                               for i, kpt in enumerate(kpts)}
-                ki_idx = np.asarray([kpt_indices[tuple(kpt.round(12))]
-                                     for kpt in kptij_lst[:,0]])
-                kj_idx = np.asarray([kpt_indices[tuple(kpt.round(12))]
-                                     for kpt in kptij_lst[:,1]])
-            else:
-                ki_idx = members_with_wrap_around(cell, kptij_lst[:,0], kpts)
-                kj_idx = members_with_wrap_around(cell, kptij_lst[:,1], kpts)
+            ki_idx = members_with_wrap_around(cell, kptij_lst[:,0], kpts)
+            kj_idx = members_with_wrap_around(cell, kptij_lst[:,1], kpts)
             if ki_idx.size != len(kptij_lst) or kj_idx.size != len(kptij_lst):
                 msg = f'some k-points in kptij_lst are not found in {self}.kpts'
                 raise RuntimeError(msg)

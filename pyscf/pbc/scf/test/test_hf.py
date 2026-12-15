@@ -94,8 +94,8 @@ class KnownValues(unittest.TestCase):
     def test_rhf_df_vcut_sph(self):
         kpts = np.zeros((1, 3))
         for with_df, e_ref in (
-            (pdf.GDF(cell, kpts), -4.2934517388),
-            (pdf.RSGDF(cell, kpts), -4.2934512980),
+            (pdf.GDF(cell, kpts), -4.2934682001),
+            (pdf.RSGDF(cell, kpts), -4.2934677593),
         ):
             mf = pscf.KRHF(cell, kpts, exxdiv='vcut_sph')
             mf.with_df = with_df.set(auxbasis='weigend')

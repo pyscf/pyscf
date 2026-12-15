@@ -978,7 +978,7 @@ def _aux_e2_nospltbas(cell, auxcell_or_auxbasis, omega, erifile,
                       intor='int3c2e', aosym='s2ij', comp=None,
                       kptij_lst=None, dataname='eri_mo', shls_slice=None,
                       max_memory=2000, bvk_kmesh=None, precision=None,
-                      estimator="ME", verbose=0):
+                      estimator="ME", verbose=0, kpt_tol=KPT_DIFF_TOL):
     r'''3-center AO integrals (ij|L) with double lattice sum:
     \sum_{lm} (i[l]j[m]|L[0]), where L is the auxiliary basis.
     Three-index integral tensor (kptij_idx, nao_pair, naux) or four-index
@@ -1082,7 +1082,8 @@ def _aux_e2_nospltbas(cell, auxcell_or_auxbasis, omega, erifile,
 
     kpti = kptij_lst[:,0]
     kptj = kptij_lst[:,1]
-    aosym_ks2 = abs(kpti-kptj).sum(axis=1) < KPT_DIFF_TOL
+    aosym_ks2 = abs(kpti-kptj).sum(axis=1) < kpt_tol
+    gamma_ks = (abs(kpti).sum(axis=1) + abs(kptj).sum(axis=1) < kpt_tol)
     j_only = np.all(aosym_ks2)
     #aosym_ks2 &= (aosym[:2] == 's2' and shls_slice[:2] == shls_slice[2:4])
     aosym_ks2 &= aosym[:2] == 's2'
@@ -1093,7 +1094,7 @@ def _aux_e2_nospltbas(cell, auxcell_or_auxbasis, omega, erifile,
     else:
         nao_pair = nij
 
-    if gamma_point(kptij_lst):
+    if np.all(gamma_ks):
         dtype = np.double
     else:
         dtype = np.complex128
@@ -1147,7 +1148,7 @@ maximum memory %.2f MB. Try giving PySCF more memory."""
     for istep, mat in enumerate(lib.map_with_prefetch(process, auxranges)):
         for k in sorted_ij_idx:
             v = mat[k]
-            if gamma_point(kptij_lst[k]):
+            if gamma_ks[k]:
                 v = v.real
             if aosym_ks2[k] and nao_pair == ni**2:
                 v = v[:,tril_idx]

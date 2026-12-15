@@ -58,7 +58,7 @@ from pyscf.pbc.df.incore import Int3cBuilder
 from pyscf.df.outcore import _guess_shell_ranges
 from pyscf.pbc.tools import k2gamma
 from pyscf.pbc.lib.kpts_helper import (is_zero, member, unique,
-                                       members_with_wrap_around)
+                                       members_with_wrap_around, KPT_DIFF_TOL)
 from pyscf.df.addons import make_auxmol
 
 
@@ -73,7 +73,11 @@ def get_aux_chg(auxcell):
 
 
 class RSGDF(GDF):
-    '''Range Separated Gaussian Density Fitting
+    '''Range Separated Gaussian Density Fitting.
+
+    ``mesh_vcut`` controls the independent reciprocal mesh used for
+    ``exxdiv='vcut_sph'`` exchange tensors. The truncated kernel decays as
+    ``1/Q^2``, so the ordinary compact RSGDF mesh is not sufficient.
     '''
     _keys = {
         'use_bvk', 'precision_R', 'precision_G', 'npw_max', '_omega_min',
@@ -309,12 +313,7 @@ cell.dimension=3 with large vacuum.""")
                 kptij_lst = rsdf_builder._band_kptij_lst(kpts_union, nsamp)
             else:
                 nsamp = len(unique(self.kpts)[0])
-                nband = len(kpts_union) - nsamp
-                si, sj = np.tril_indices(nsamp)
-                bi = np.arange(nsamp, len(kpts_union))
-                ki = np.concatenate((si, np.repeat(bi, nsamp), bi))
-                kj = np.concatenate((sj, np.tile(np.arange(nsamp), nband), bi))
-                kptij_lst = np.stack((kpts_union[ki], kpts_union[kj]), axis=1)
+                kptij_lst = rsdf_builder._band_kptij_lst(kpts_union, nsamp)
         dfbuilder.make_j3c(cderi, j_only=j_only, dataname=self._dataname,
                            kptij_lst=kptij_lst)
         t1 = logger.timer_debug1(self, 'j3c', *t1)
@@ -350,6 +349,11 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
         'omega', 'ke_cutoff', 'mesh_compact', 'omega_j2c', 'mesh_j2c',
         'precision_j2c', 'j2c_eig_always', 'kpts',
     }
+
+    def _is_zero(self, kpt):
+        if self._kernel_exxdiv == 'vcut_sph':
+            return abs(np.asarray(kpt)).sum() < 1e-12
+        return is_zero(kpt)
 
     def __init__(self, cell, auxcell, kpts=np.zeros((1,3))):
         self.eta = None
@@ -407,7 +411,9 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
         else:
             qaux = np.zeros(auxcell.nao_nr())
 
-        # Add (1) short-range G=0 (i.e., charge) part and (2) long-range part
+        # The analytical SR metric includes its finite G=0 charge term. Remove
+        # it before adding the reciprocal remainder. For vcut_sph the remainder
+        # is v_sph - v_SR, so the surviving G=0 term is exactly v_sph(0).
         qaux2 = None
         g0_j2c = np.pi/omega_j2c**2./cell.vol
         mesh_j2c = self.mesh_j2c
@@ -422,11 +428,12 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
 
         for k, kpt in enumerate(uniq_kpts):
             # short-range charge part
-            if is_zero(kpt) and cell.dimension == 3:
+            if self._is_zero(kpt) and cell.dimension == 3:
                 if qaux2 is None:
                     qaux2 = np.outer(qaux,qaux)
                 j2c[k] -= qaux2 * g0_j2c
-            # long-range part via aft
+            # Reciprocal part: erf(omega*r)/r normally, or v_sph - v_SR for
+            # the truncated kernel. See Ye and Berkelbach, JCP 154, 131104.
             coulG_lr = self.weighted_coulG(kpt, mesh=mesh_j2c, omega=omega_j2c)
             if self._kernel_exxdiv == 'vcut_sph':
                 coulG_lr -= self.weighted_coulG(kpt, mesh=mesh_j2c,
@@ -437,7 +444,7 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
                 auxGI = np.asarray(auxG.imag, order='C')
                 auxG = None
 
-                if is_zero(kpt):  # kpti == kptj
+                if self._is_zero(kpt):  # kpti == kptj
                     j2c[k] += lib.ddot(auxGR*coulG_lr[p0:p1], auxGR.T)
                     j2c[k] += lib.ddot(auxGI*coulG_lr[p0:p1], auxGI.T)
                 else:
@@ -467,9 +474,11 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
         rsdf_helper._aux_e2_nospltbas(cell, self.auxcell, self.omega,
                                       fswap, intor, aosym=aosym,
                                       kptij_lst=kptij_lst, dataname=dataname,
-                                      max_memory=max_memory,
-                                      bvk_kmesh=bvk_kmesh,
-                                      precision=self.precision_R)
+                                       max_memory=max_memory,
+                                       bvk_kmesh=bvk_kmesh,
+                                       precision=self.precision_R,
+                                       kpt_tol=(1e-12 if self._kernel_exxdiv == 'vcut_sph'
+                                                else KPT_DIFF_TOL))
         return fswap
 
     def weighted_ft_ao(self, kpt):
@@ -481,6 +490,9 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
         gxyz = lib.cartesian_prod([np.arange(len(x)) for x in Gvbase])
         shls_slice = (0, auxcell.nbas)
         auxG = ft_ao.ft_ao(auxcell, Gv, shls_slice, b, gxyz, Gvbase, kpt).T
+        # Match the metric split: the real-space SR three-center integrals
+        # have their G=0 charge term removed in gen_j3c_loader, then the
+        # reciprocal v_sph - v_SR remainder is added here.
         wcoulG_lr = self.weighted_coulG(kpt, mesh=mesh, omega=self.omega)
         if self._kernel_exxdiv == 'vcut_sph':
             wcoulG_lr -= self.weighted_coulG(kpt, mesh=mesh, omega=-self.omega)
@@ -495,7 +507,7 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
         kpts = self.kpts
         nkpts = len(self.kpts)
         vbar = None
-        if is_zero(kpt) and cell.dimension == 3:
+        if self._is_zero(kpt) and cell.dimension == 3:
             qaux = get_aux_chg(self.auxcell)
             vbar = np.pi / self.omega**2 / cell.vol * qaux
             vbar_idx = np.where(vbar != 0)[0]
@@ -529,7 +541,7 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
                                    for i in range(nsegs)])
                 vR = np.asarray(v.real, order='C')
                 kj = kk % nkpts
-                if is_zero(kpt) and is_zero(kpts[kj]):
+                if self._is_zero(kpt) and self._is_zero(kpts[kj]):
                     vI = None
                 else:
                     vI = np.asarray(v.imag, order='C')
@@ -648,7 +660,7 @@ class _RSGDFBuilder(rsdf_builder._RSGDFBuilder):
 
             Gaux = self.weighted_ft_ao(kpt)
 
-            if is_zero(kpt):  # kpti == kptj
+            if self._is_zero(kpt):  # kpti == kptj
                 aosym = 's2'
                 nao_pair = nao*(nao+1)//2
             else:

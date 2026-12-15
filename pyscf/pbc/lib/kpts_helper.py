@@ -87,11 +87,11 @@ def round_to_fbz(kpts, wrap_around=False, tol=KPT_DIFF_TOL):
         kpts_fbz[kpts_fbz >= 0.5] -= 1.0
     return kpts_fbz.reshape(shape)
 
-def member(kpt, kpts):
+def member(kpt, kpts, tol=KPT_DIFF_TOL):
     '''Return the indices of the common k-points in kpts'''
     assert kpts.ndim == kpt.ndim + 1
     dk = abs(kpts.reshape(-1,kpt.size) - kpt.ravel()).max(axis=1)
-    idx = np.where(dk < KPT_DIFF_TOL)[0]
+    idx = np.where(dk < tol)[0]
     if idx.size > 0:
         idx = np.unique(idx)
     return idx

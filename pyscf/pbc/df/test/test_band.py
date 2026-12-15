@@ -153,10 +153,71 @@ class VcutBands(unittest.TestCase):
                                        kpts_band=band_kpts, with_j=False,
                                        exxdiv='vcut_sph')[1]
                 self.assertLess(abs(vk_again - vk).max(), 1e-12)
-                # Three sampling pairs, both orientations of six
-                # sampling-band pairs, and three band diagonals.
+                vk_upper = mydf.get_jk(self.dm, kpts=self.kpts,
+                                       kpts_band=band_kpts, with_j=False,
+                                       exxdiv='VCUT_SPH')[1]
+                self.assertLess(abs(vk_upper - vk).max(), 1e-12)
+                # Three sampling pairs, six sampling-band pairs, and three
+                # band diagonals. Reverse pairs are handled by the loader.
                 with h5py.File(mydf._vcut_df._cderi, 'r') as feri:
-                    self.assertEqual(len(feri['j3c-vcut']), 18)
+                    self.assertEqual(len(feri['j3c-vcut']), 12)
+
+    def test_close_band_kpt(self):
+        band_kpts = numpy.array([[5e-7, 0., 0.]])
+        fft = df.FFTDF(self.cell, self.kpts)
+        fft.mesh = [31]*3
+        _, kref = fft.get_jk(self.dm, kpts=self.kpts, kpts_band=band_kpts,
+                             with_j=False, exxdiv='vcut_sph')
+        for mydf in (df.GDF(self.cell, self.kpts), rsdf.RSGDF(self.cell, self.kpts)):
+            mydf = mydf.set(auxbasis='aug-cc-pvqz')
+            vk = mydf.get_jk(self.dm, kpts=self.kpts, kpts_band=band_kpts,
+                             with_j=False, exxdiv='vcut_sph')[1]
+            vgamma = mydf.get_jk(self.dm, kpts=self.kpts,
+                                 kpts_band=[[0, 0, 0]], with_j=False,
+                                 exxdiv='vcut_sph')[1]
+            self.assertLess(abs(vk[0] - kref[0]).max(), 2e-4)
+            self.assertGreater(abs(vk[0] - vgamma[0]).max(), 1e-6)
+
+    def test_vcut_cache_build_count(self):
+        mydf = rsdf.RSGDF(self.cell, self.kpts).set(auxbasis='weigend')
+        mf = scf.KRHF(self.cell, self.kpts, exxdiv='vcut_sph')
+        mf.with_df = mydf
+        mf.conv_tol = 1e-7
+        original_build = rsdf.RSGDF.build
+        with mock.patch.object(rsdf.RSGDF, 'build', autospec=True,
+                               side_effect=original_build) as build:
+            mf.kernel()
+        # One ordinary RSGDF build and one vcut build.
+        self.assertEqual(build.call_count, 2)
+
+        mydf.omega = .5
+        with mock.patch.object(rsdf.RSGDF, 'build', autospec=True,
+                               side_effect=original_build) as build:
+            mydf.get_jk(self.dm, kpts=self.kpts, with_j=False,
+                        exxdiv='vcut_sph')
+        self.assertEqual(build.call_count, 1)
+
+    def test_vcut_mesh_estimate(self):
+        from pyscf.pbc.df.df import _estimate_vcut_mesh
+        cell = self.cell.copy()
+        cell.precision = 1e-4
+        kpts0 = self.kpts
+        corner = cell.get_abs_kpts([[.5, .5, .5]])
+        mesh0 = _estimate_vcut_mesh(cell, kpts0)
+        mesh1 = _estimate_vcut_mesh(
+            cell, numpy.vstack([kpts0, corner]))
+        self.assertGreater(mesh1.max(), mesh0.max())
+        self.assertTrue(numpy.all(mesh1 >= mesh0))
+
+        mesh_tight = _estimate_vcut_mesh(
+            cell, kpts0, precision=1e-10)
+        self.assertTrue(numpy.all(mesh_tight >= mesh0))
+
+        mydf = df.GDF(cell, self.kpts).set(auxbasis='weigend')
+        mydf.get_jk(self.dm, kpts=self.kpts, kpts_band=corner,
+                    with_j=False, exxdiv='vcut_sph')
+        self.assertEqual(tuple(mydf._vcut_df.mesh_compact),
+                         tuple(int(n) for n in mesh1))
 
     def test_hf_bands(self):
         band_kpts = self.cell.get_abs_kpts([[0, 0, 0], [.173, .117, 0]])
@@ -216,6 +277,19 @@ class VcutBands(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             df.GDF(cell2, self.kpts).get_jk(self.dm, kpts=self.kpts,
                                             exxdiv='vcut_sph')
+        cell3 = self.cell.copy()
+        cell3.omega = .2
+        with self.assertRaises(NotImplementedError):
+            df.GDF(cell3, self.kpts).get_jk(self.dm, kpts=self.kpts,
+                                            exxdiv='vcut_sph')
+
+        band_kpts = self.cell.reciprocal_vectors()[0][None]
+        for mydf in (df.GDF(self.cell, self.kpts), rsdf.RSGDF(self.cell, self.kpts)):
+            with self.assertRaisesRegex(NotImplementedError,
+                                        'reciprocal lattice image'):
+                mydf.set(auxbasis='weigend').get_jk(
+                    self.dm, kpts=self.kpts, kpts_band=band_kpts,
+                    with_j=False, exxdiv='vcut_sph')
 
 
 if __name__ == '__main__':

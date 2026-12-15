@@ -57,7 +57,6 @@ from pyscf.pbc.lib.kpts import KPoints
 from pyscf.pbc.lib.kpts_helper import (is_zero, gamma_point, member, unique,
                                        KPT_DIFF_TOL)
 from pyscf.pbc.df.gdf_builder import libpbc, _CCGDFBuilder, _CCNucBuilder
-from pyscf.pbc.df import rsdf_builder
 from pyscf.pbc.df.rsdf_builder import _RSGDFBuilder, _RSNucBuilder, LINEAR_DEP_THR
 from pyscf import __config__
 
@@ -144,9 +143,40 @@ def make_modrho_basis(cell, auxbasis=None, drop_eta=None,
 
 make_auxcell = make_modrho_basis
 
+# The four-center Coulomb estimate is conservative for the 3c/2c products
+# entering truncated-kernel DF. Calibrated against vcut_sph K-matrix
+# convergence on the H2 and Si test cells (sub-1e-6 K error).
+_VCUT_CUTOFF_FACTOR = .25
+
+
+def _estimate_vcut_mesh(cell, kpts, precision=None):
+    '''Estimate a reciprocal mesh for the vcut_sph exchange tensors.'''
+    if precision is None:
+        precision = cell.precision
+    # |vcut_sph(Q)| <= 8*pi/Q^2, so require half the target precision from
+    # the AO Coulomb cutoff estimate. Using the auxiliary basis in
+    # estimate_ke_cutoff overestimates the 3c product decay and gives meshes
+    # far larger than needed.
+    precision = precision * .5
+    ke_cutoff = (aft.estimate_ke_cutoff(cell, precision) *
+                 _VCUT_CUTOFF_FACTOR)
+    kpts = numpy.asarray(kpts).reshape(-1, 3)
+    b = cell.reciprocal_vectors()
+    scaled = numpy.linalg.solve(b.T, kpts.T).T
+    scaled -= numpy.round(scaled)
+    kmax = numpy.linalg.norm(numpy.dot(scaled, b), axis=1).max()
+    gmax = numpy.sqrt(2 * ke_cutoff)
+    mesh = cell.cutoff_to_mesh(.5 * (gmax + kmax)**2)
+    return cell.symmetrize_mesh(mesh)
+
 
 class GDF(lib.StreamObject, aft.AFTDFMixin):
-    '''Gaussian density fitting
+    '''Gaussian density fitting.
+
+    ``mesh_vcut`` is the reciprocal mesh used by the separate spherical-
+    truncated exchange tensors for ``exxdiv='vcut_sph'``. It defaults to a
+    full-precision mesh estimated from the cell. The ordinary ``mesh`` does
+    not control these tensors.
     '''
     blockdim = getattr(__config__, 'pbc_df_df_DF_blockdim', 240)
     _dataname = 'j3c'
@@ -266,6 +296,9 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
             log.info('eta = %s', self.eta)
         if self.mesh is not None:
             log.info('mesh = %s (%d PWs)', self.mesh, numpy.prod(self.mesh))
+        if self.mesh_vcut is not None:
+            log.info('mesh_vcut = %s (%d PWs)', self.mesh_vcut,
+                     numpy.prod(self.mesh_vcut))
         log.info('exp_to_discard = %s', self.exp_to_discard)
         if isinstance(self._cderi, str):
             log.info('_cderi = %s  where DF integrals are loaded (readonly).',
@@ -287,14 +320,31 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
         '''Separate DF tensors for the spherical-truncated exchange kernel.'''
         mesh = self.mesh_vcut
         if mesh is None:
-            mesh = self.cell.cutoff_to_mesh(
-                aft.estimate_ke_cutoff(self.cell, self.cell.precision))
-        mesh = tuple(mesh)
+            if kpts_band is None:
+                kpts_all = self.kpts
+            else:
+                kpts_all = numpy.vstack(
+                    [self.kpts, numpy.asarray(kpts_band).reshape(-1, 3)])
+            mesh = _estimate_vcut_mesh(self.cell, kpts_all)
+        mesh = tuple(int(n) for n in mesh)
+        omega_input = getattr(self, 'omega', None)
+        if self._vcut_df is not None and self._vcut_key is not None:
+            # RSGDF resolves an automatic omega on the ordinary J build. Do
+            # not mistake that derived value for a changed user input.
+            if (self._vcut_key[-1] is None and
+                    omega_input == self._vcut_df.omega):
+                omega_input = None
         key = (self.auxbasis, self.exp_to_discard, self.eta, mesh,
-               self.kpts.tobytes(), getattr(self, 'precision_R', None),
+               self.kpts.tobytes(), self.cell.precision,
+               getattr(self, 'precision_R', None),
                getattr(self, 'precision_G', None),
                getattr(self, 'precision_j2c', None),
-               getattr(self, 'omega', None), getattr(self, 'use_bvk', None))
+               getattr(self, 'linear_dep_threshold', None),
+               getattr(self, 'npw_max', None),
+               getattr(self, '_omega_min', None),
+               getattr(self, 'omega_j2c', None),
+               getattr(self, 'j2c_eig_always', None),
+               getattr(self, 'use_bvk', None), omega_input)
         if self._vcut_df is None or key != self._vcut_key:
             from pyscf.pbc.df.rsdf import RSGDF
             if isinstance(self, RSGDF):
@@ -348,13 +398,9 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
         # that the integral code leaves partially unfilled.
         if self.kpts_band is None:
             kpts_union = self.kpts
-        elif self._kernel_exxdiv == 'vcut_sph':
-            kpts_union = rsdf_builder._unique_kpts(
-                numpy.vstack([self.kpts, self.kpts_band]))[0]
         else:
             kpts_union = unique(numpy.vstack([self.kpts, self.kpts_band]))[0]
-        j_only = ((self._j_only or len(kpts_union) == 1) and
-                  self._kernel_exxdiv != 'vcut_sph')
+        j_only = self._j_only or len(kpts_union) == 1
 
         # Charge normalization makes charge-compensated DF integrals simpler.
         # However, it gives compact auxiliary functions much larger
@@ -374,8 +420,6 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
         dfbuilder.eta = self.eta
         dfbuilder.mesh = self.mesh
         dfbuilder.linear_dep_threshold = self.linear_dep_threshold
-        dfbuilder._kernel_exxdiv = self._kernel_exxdiv
-        dfbuilder._kernel_kpts = self._kernel_kpts
 
         if with_j3c and self._cderi_to_save is not None:
             if isinstance(self._cderi_to_save, str):
@@ -397,13 +441,8 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
 
             t1 = (logger.process_clock(), logger.perf_counter())
             self._cderi = cderi
-            kptij_lst = None
-            if (self._kernel_exxdiv == 'vcut_sph' and
-                    self.kpts_band is not None and not j_only):
-                nsamp = len(rsdf_builder._unique_kpts(self.kpts)[0])
-                kptij_lst = rsdf_builder._band_kptij_lst(kpts_union, nsamp)
             dfbuilder.make_j3c(cderi, j_only=j_only, dataname=self._dataname,
-                               kptij_lst=kptij_lst)
+                               kptij_lst=None)
 
             t1 = logger.timer_debug1(self, 'j3c', *t1)
         return self
@@ -424,11 +463,15 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
         else:
             kpts = numpy.asarray(kpts).reshape(-1,3)
             cached_kpts = self.kpts
+            tol = (1e-12 if getattr(self, '_kernel_exxdiv', None) == 'vcut_sph'
+                   else KPT_DIFF_TOL)
             if self.kpts_band is None:
-                return all((len(member(kpt, cached_kpts))>0) for kpt in kpts)
+                return all((len(member(kpt, cached_kpts, tol=tol))>0)
+                           for kpt in kpts)
             else:
-                return all((len(member(kpt, cached_kpts))>0 or
-                            len(member(kpt, self.kpts_band))>0) for kpt in kpts)
+                return all((len(member(kpt, cached_kpts, tol=tol))>0 or
+                            len(member(kpt, self.kpts_band, tol=tol))>0)
+                           for kpt in kpts)
 
     def sr_loop(self, kpti_kptj=numpy.zeros((2,3)), max_memory=2000,
                 compact=True, blksize=None, aux_slice=None):
@@ -437,8 +480,14 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
             self.build(j_only=self._j_only)
         cell = self.cell
         kpti, kptj = kpti_kptj
-        unpack = is_zero(kpti-kptj) and not compact
-        is_real = is_zero(kpti_kptj)
+        if getattr(self, '_kernel_exxdiv', None) == 'vcut_sph':
+            zero_tol = 1e-12
+            q_is_zero = abs(kpti-kptj).sum() < zero_tol
+            is_real = abs(numpy.asarray(kpti_kptj)).sum() < zero_tol
+        else:
+            q_is_zero = is_zero(kpti-kptj)
+            is_real = is_zero(kpti_kptj)
+        unpack = q_is_zero and not compact
         nao = cell.nao_nr()
         if blksize is None:
             if is_real:
@@ -560,8 +609,8 @@ class GDF(lib.StreamObject, aft.AFTDFMixin):
         reciprocal mesh; J and the ordinary DF cache are unchanged.
         Range-separated functionals do not support this truncation yet.
         '''
-        if exxdiv == 'vcut_sph':
-            if omega is not None and omega != 0:
+        if isinstance(exxdiv, str) and exxdiv.lower() == 'vcut_sph':
+            if (omega is not None and omega != 0) or self.cell.omega != 0:
                 raise NotImplementedError('vcut_sph exchange for range-separated '
                                           'functionals is not implemented')
             if self.cell.dimension != 3:
@@ -935,6 +984,7 @@ class _load3c:
 
     def getitem(self, kpti, kptj):
         assert self.feri is not None
+        tol = 1e-12 if self.label == 'j3c-vcut' else KPT_DIFF_TOL
         if self.data_version == 'v2':
             kpts = self.kptij_lst
             nkpts = len(kpts)
@@ -943,8 +993,8 @@ class _load3c:
                 ki = kpti
                 kj = kptj
             else:
-                ki = member(kpti, kpts)
-                kj = member(kptj, kpts)
+                ki = member(kpti, kpts, tol=tol)
+                kj = member(kptj, kpts, tol=tol)
                 if len(ki) == 0 or len(kj) == 0:
                     raise RuntimeError(f'CDERI {self.label} for kpts ({kpti}, {kptj}) is '
                                        'not initialized.')
@@ -962,12 +1012,12 @@ class _load3c:
 
         else:  # data format version 1
             return _getitem(self.feri, self.label, (kpti, kptj), self.kptij_lst,
-                            self.ignore_key_error)
+                            self.ignore_key_error, tol=tol)
 
 def _getitem(h5group, label, kpti_kptj, kptij_lst, ignore_key_error=False,
-             aosym=None):
+             aosym=None, tol=KPT_DIFF_TOL):
     kpti_kptj = numpy.asarray(kpti_kptj)
-    k_id = member(kpti_kptj, kptij_lst)
+    k_id = member(kpti_kptj, kptij_lst, tol=tol)
     if len(k_id) > 0:
         key = label + '/' + str(k_id[0])
         if key not in h5group:
@@ -979,7 +1029,7 @@ def _getitem(h5group, label, kpti_kptj, kptij_lst, ignore_key_error=False,
     else:
         # swap ki,kj due to the hermiticity
         kptji = kpti_kptj[[1,0]]
-        k_id = member(kptji, kptij_lst)
+        k_id = member(kptji, kptij_lst, tol=tol)
         if len(k_id) == 0:
             raise RuntimeError('%s for kpts %s is not initialized.\n'
                                'You need to update the attribute .kpts then call '

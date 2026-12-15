@@ -159,17 +159,22 @@ class KnownValues(unittest.TestCase):
         kpts = np.zeros((1, 3))
         mf = pbcdft.KRKS(cell, kpts, xc='pbe0', exxdiv='vcut_sph')
         mf.with_df = pdf.FFTDF(cell, kpts)
-        mf.with_df.mesh = [21]*3
+        mf.with_df.mesh = [41]*3
         mf.conv_tol = 1e-9
         mf.kernel()
-        self.assertAlmostEqual(mf.e_tot, -2.4633369797, 7)
+        e_fft = mf.e_tot
+        self.assertAlmostEqual(e_fft, -2.4805777001, 7)
 
-        for with_df in (pdf.GDF(cell, kpts), pdf.RSGDF(cell, kpts)):
+        for with_df, e_ref in (
+            (pdf.GDF(cell, kpts), -2.4824112361455675),
+            (pdf.RSGDF(cell, kpts), -2.482411236117468),
+        ):
             mf = pbcdft.KRKS(cell, kpts, xc='pbe0', exxdiv='vcut_sph')
             mf.with_df = with_df.set(auxbasis='weigend')
             mf.conv_tol = 1e-9
             mf.kernel()
-            self.assertAlmostEqual(mf.e_tot, -2.4824112375, 7)
+            self.assertAlmostEqual(mf.e_tot, e_ref, 9)
+            self.assertLess(abs(mf.e_tot - e_fft), 3e-3)
 
     def test_custom_rsh_df(self):
         mf = pbcdft.RKS(cell).density_fit()

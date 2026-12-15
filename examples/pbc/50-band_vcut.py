@@ -144,7 +144,8 @@ dm = kmf.make_rdm1()
 rs_bands = kmf.get_bands(kpts_band_df, dm_kpts=dm)[0]
 
 # Evaluate FFTDF bands at the same density to isolate the integral-builder
-# difference. Increase df_cell.mesh to check reciprocal-mesh convergence.
+# difference. Increase mesh_vcut to check RSGDF convergence; df_cell.mesh
+# controls the FFTDF reference and the XC grid.
 mf_ref = dft.KRKS(df_cell, df_kpts, xc='pbe0', exxdiv='vcut_sph')
 mf_ref.with_df = df.FFTDF(df_cell, df_kpts)
 mf_ref.with_df.mesh = df_cell.mesh

@@ -28,7 +28,8 @@ import numpy
 from pyscf import lib
 from pyscf.lib import logger, zdotNN, zdotCN, zdotNC
 from pyscf.pbc import tools
-from pyscf.pbc.lib.kpts_helper import is_zero, gamma_point, member, get_kconserv_ria
+from pyscf.pbc.lib.kpts_helper import (is_zero, gamma_point, member,
+                                       get_kconserv_ria, KPT_DIFF_TOL)
 from pyscf import __config__
 
 DM2MO_PREC = getattr(__config__, 'pbc_gto_df_df_jk_dm2mo_prec', 1e-10)
@@ -634,16 +635,18 @@ def get_k_kpts(mydf, dm_kpts, hermi=1, kpts=numpy.zeros((1,3)), kpts_band=None,
             make_kpt(ki, ki, False)
             t1 = log.timer_debug1('get_k_kpts: make_kpt ki>=kj (%d,*)'%ki, *t1)
     else:
+        tol = (1e-12 if getattr(mydf, '_kernel_exxdiv', None) == 'vcut_sph'
+               else KPT_DIFF_TOL)
         idx_in_kpts = []
         for kpt in kpts_band:
-            idx = member(kpt, kpts)
+            idx = member(kpt, kpts, tol=tol)
             if len(idx) > 0:
                 idx_in_kpts.append(idx[0])
             else:
                 idx_in_kpts.append(-1)
         idx_in_kpts_band = []
         for kpt in kpts:
-            idx = member(kpt, kpts_band)
+            idx = member(kpt, kpts_band, tol=tol)
             if len(idx) > 0:
                 idx_in_kpts_band.append(idx[0])
             else:
@@ -1032,16 +1035,18 @@ def get_k_kpts_kshift(mydf, dm_kpts, kshift, hermi=0, kpts=numpy.zeros((1,3)), k
             make_kpt(ki, ki, False)
             t1 = log.timer_debug1('get_k_kpts: make_kpt ki>=kj (%d,*)'%ki, *t1)
     else:
+        tol = (1e-12 if getattr(mydf, '_kernel_exxdiv', None) == 'vcut_sph'
+               else KPT_DIFF_TOL)
         idx_in_kpts = []
         for kpt in kpts_band:
-            idx = member(kpt, kpts)
+            idx = member(kpt, kpts, tol=tol)
             if len(idx) > 0:
                 idx_in_kpts.append(idx[0])
             else:
                 idx_in_kpts.append(-1)
         idx_in_kpts_band = []
         for kpt in kpts:
-            idx = member(kpt, kpts_band)
+            idx = member(kpt, kpts_band, tol=tol)
             if len(idx) > 0:
                 idx_in_kpts_band.append(idx[0])
             else:
