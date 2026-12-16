@@ -215,6 +215,8 @@ def kernel(mf_grad):
     ni = mf._numint
     if ni.is_hybrid_xc(mf.xc):
         raise NotImplementedError('Stress tensor for hybrid DFT')
+    if mf.do_nlc():
+        raise NotImplementedError('Stress tensor for NLC functional')
 
     log = logger.new_logger(mf_grad)
     t0 = (logger.process_clock(), logger.perf_counter())

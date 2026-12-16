@@ -38,6 +38,7 @@ from pyscf.pbc.dft import numint
 from pyscf.dft import rks as mol_ks
 from pyscf.pbc.dft import multigrid
 from pyscf.pbc.lib.kpts import KPoints
+from pyscf.scf.dispersion import parse_dft
 from pyscf import __config__
 
 
@@ -84,7 +85,7 @@ def get_veff(ks, cell=None, dm=None, dm_last=None, vhf_last=None, hermi=1,
             assert ni.is_nlc(ks.nlc)
             xc = ks.nlc
         n, enlc, vnlc = ni.nr_nlc_vxc(cell, ks.nlcgrids, xc, dm, 0, hermi, kpt,
-                                      max_memory=max_memory)
+                                      kpts_band, max_memory=max_memory)
         exc += enlc
         vxc += vnlc
         logger.info(ks, 'nelec with nlc grids = %s', n)
@@ -114,9 +115,8 @@ def _patch_df_beckegrids(density_fit):
         mf.grids = gen_grid.BeckeGrids(self.cell)
         mf.grids.level = getattr(__config__, 'dft_rks_RKS_grids_level',
                                  mf.grids.level)
-        mf.nlcgrids = gen_grid.BeckeGrids(self.cell)
-        mf.nlcgrids.level = getattr(__config__, 'dft_rks_RKS_nlcgrids_level',
-                                    mf.nlcgrids.level)
+        # nlcgrids stay uniform: the NLC kernels (rVV10, vdW-DF) are
+        # evaluated by FFT
         return mf
     return new_df
 
@@ -279,7 +279,40 @@ class KohnShamDFT(mol_ks.KohnShamDFT):
         logger.info(self, 'XC functionals = %s', self.xc)
         logger.info(self, 'small_rho_cutoff = %g', self.small_rho_cutoff)
         self.grids.dump_flags(verbose)
+        if self.do_nlc():
+            if self.nlc:
+                nlc_xc = self.nlc
+            else:
+                nlc_xc = self.xc
+            logger.info(self, '** Following is NLC and NLC Grids **')
+            logger.info(self, 'NLC functional = %s', nlc_xc)
+            kernel = numint._nlc_kind(nlc_xc)
+            if kernel is not None:
+                logger.info(self, 'NLC kernel = %s', kernel)
+            nlc_pars = getattr(self._numint, 'nlc_pars', None)
+            if nlc_pars is not None:
+                logger.info(self, 'NLC parameters (b, C) = %s', nlc_pars)
+            self.nlcgrids.dump_flags(verbose)
         return self
+
+    def do_nlc(self):
+        '''Check if the object needs to do nlc calculations
+        '''
+        xc, nlc, _ = parse_dft(self.xc)
+        # If nlc is disabled via self.xc
+        if nlc == 0:
+            if self.nlc == '' or self.nlc == 0:
+                return False
+            else:
+                raise RuntimeError('Conflict found between dispersion and xc.')
+
+        # If nlc is disabled via self.nlc
+        if self.nlc == 0:
+            return False
+
+        if nlc or self.nlc == 'vv10' or self._numint.is_nlc(xc):
+            return True
+        return bool(self.nlc) and numint._nlc_kind(self.nlc) is not None
 
     def reset(self, cell=None):
         pbchf.SCF.reset(self, cell)

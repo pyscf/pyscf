@@ -419,6 +419,66 @@ void VXC_vv10nlc(double *Fvec, double *Uvec, double *Wvec,
 }
 }
 
+/*
+ * nu(y) = y^2 / (2 h(y/d)) with h(x) = 1 - exp(-4 pi x^2 / 9), the
+ * function in the vdW-DF kernel. nu = y^2/2 for d = 0.
+ */
+static double vdw_df_nu(double y, double d)
+{
+        double x;
+        if (d <= 0) {
+                return y * y * .5;
+        }
+        x = y / d;
+        return y * y * .5 / -expm1(-4. * M_PI / 9. * x * x);
+}
+
+/*
+ * vdW-DF kernel of Dion et al., PRL 92, 246401 (2004), Eq. (14)
+ *
+ *   phi(d1,d2) = 2/pi^2 \int da \int db a^2 b^2 W(a,b) T(nu(a), nu(b), nu'(a), nu'(b))
+ *   T(w,x,y,z) = 1/2 [1/(w+x) + 1/(y+z)] [1/((w+y)(x+z)) + 1/((w+z)(y+x))]
+ *
+ * with nu(a) = vdw_df_nu(a, d1) and nu'(a) = vdw_df_nu(a, d2). a[i] are the
+ * quadrature points of both integrals and
+ * wW[i,j] = 2/pi^2 w_i w_j a_i^2 a_j^2 W(a_i,a_j), w_i the quadrature weights.
+ */
+void VDW_DF_kernel(double *phi, double *d1, double *d2, int npts,
+                   double *a, double *wW, int na)
+{
+#pragma omp parallel
+{
+        double *nu1 = malloc(sizeof(double) * na * 2);
+        double *nu2 = nu1 + na;
+        double w, x, y, z, T, s;
+        int ip, i, j;
+#pragma omp for schedule(dynamic, 4)
+        for (ip = 0; ip < npts; ip++) {
+                for (i = 0; i < na; i++) {
+                        nu1[i] = vdw_df_nu(a[i], d1[ip]);
+                        nu2[i] = vdw_df_nu(a[i], d2[ip]);
+                }
+                // The integrand is symmetric in a <-> b. Each pair j < i is
+                // counted once with twice its weight, which cancels the 1/2 in T.
+                s = 0;
+                for (i = 0; i < na; i++) {
+                        w = nu1[i];
+                        y = nu2[i];
+                        for (j = 0; j < i; j++) {
+                                x = nu1[j];
+                                z = nu2[j];
+                                T = (1./(w+x) + 1./(y+z)) * (1./((w+y)*(x+z)) + 1./((w+z)*(y+x)));
+                                s += wW[i*na+j] * T;
+                        }
+                        T = (1./(w+w) + 1./(y+y)) * (2./((w+y)*(w+y)));
+                        s += .5 * wW[i*na+i] * T;
+                }
+                phi[ip] = s;
+        }
+        free(nu1);
+}
+}
+
 void VXC_vv10nlc_grad(double *Fvec, double *vvcoords, double *coords,
                       double *W0p, double *W0, double *K, double *Kp, double *RpW,
                       int vvngrids, int ngrids)
