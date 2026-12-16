@@ -50,12 +50,19 @@ def make_strings(orb_list, nelec):
         return numpy.asarray([], dtype=numpy.int64)
     norb = len(orb_list)
     if norb < 63 and all(0 <= i < 63 for i in orb_list):
+        if nelec == norb:
+            val = 0
+            for orb in orb_list:
+                val |= 1 << orb
+            return numpy.asarray([val], dtype=numpy.int64)
         # Fast NumPy DP in colexicographic order (avoids O(C(n,k)) Python list appends)
         dp = [numpy.array([0], dtype=numpy.int64)] + [None] * nelec
-        for orb in orb_list:
+        for idx, orb in enumerate(orb_list):
             bit = numpy.int64(1 << orb)
-            kmax = min(nelec, len(dp) - 1)
-            for k in range(kmax, 0, -1):
+            kmin_keep = nelec - (norb - 1 - idx)
+            kmin = max(1, kmin_keep)
+            kmax = min(nelec, idx + 1)
+            for k in range(kmax, kmin - 1, -1):
                 prev = dp[k - 1]
                 if prev is None:
                     continue
@@ -64,6 +71,8 @@ def make_strings(orb_list, nelec):
                     dp[k] = added
                 else:
                     dp[k] = numpy.concatenate((dp[k], added))
+            if kmin_keep > 0:
+                dp[kmin_keep - 1] = None
         strings = dp[nelec]
         assert len(strings) == num_strings(norb, nelec)
         return strings
@@ -114,12 +123,16 @@ def gen_occslst(orb_list, nelec):
     elif nelec > len(orb_list):
         return numpy.zeros((0,nelec), dtype=numpy.int32)
     norb = len(orb_list)
+    if nelec == norb:
+        return numpy.asarray([orb_list], dtype=numpy.int32).view(OIndexList)
     nstr = num_strings(norb, nelec)
     # Build colexicographic combinations directly in NumPy without Python list-of-lists
     dp = [numpy.empty((1, 0), dtype=numpy.int32)] + [None] * nelec
     for idx, orb in enumerate(orb_list):
+        kmin_keep = nelec - (norb - 1 - idx)
+        kmin = max(1, kmin_keep)
         kmax = min(nelec, idx + 1)
-        for k in range(kmax, 0, -1):
+        for k in range(kmax, kmin - 1, -1):
             prev = dp[k - 1]
             if prev is None:
                 continue
@@ -132,6 +145,8 @@ def gen_occslst(orb_list, nelec):
                 dp[k] = block
             else:
                 dp[k] = numpy.concatenate((dp[k], block), axis=0)
+        if kmin_keep > 0:
+            dp[kmin_keep - 1] = None
     occslst = dp[nelec]
     assert occslst.shape == (nstr, nelec)
     return occslst.view(OIndexList)
