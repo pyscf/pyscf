@@ -984,9 +984,12 @@ def get_jk_favork(sgx, dm, hermi=1, with_j=True, with_k=True,
         blksize = min(ngrids, max(4, int(min(sblk, max_memory*1e6/8/nao**2))))
         blksize = max(1, blksize // SGX_BLKSIZE) * SGX_BLKSIZE
     else:
-        # We need to store ao, wao, and fg, gv -> 2 + 2 * nset sets of size nao
-        blksize = min(ngrids, max(SGX_BLKSIZE,
-                      int(max_memory*1e6/8/(2 + 2 * nset))))
+        # We need to store ao, wao, and fg, gv -> 2 + 2 * nset sets of size nao,
+        # i.e. (2 + 2 * nset) * nao doubles for each grid point. When the
+        # remaining memory cannot hold all grid points at once, they are
+        # processed in blocks of a multiple of SGX_BLKSIZE points.
+        blksize = max(SGX_BLKSIZE, int(max_memory*1e6/8/((2 + 2 * nset) * nao)))
+        blksize = min(ngrids, blksize // SGX_BLKSIZE * SGX_BLKSIZE)
     tnuc = 0, 0
     for i0, i1 in lib.prange(0, ngrids, blksize):
         coords = grids.coords[i0:i1]
@@ -1168,9 +1171,15 @@ def get_jk_favorj(sgx, dm, hermi=1, with_j=True, with_k=True,
         blksize = min(ngrids, max(4, int(min(sblk, max_memory*1e6/8/nao**2))))
         blksize = max(1, blksize // SGX_BLKSIZE) * SGX_BLKSIZE
     else:
-        # We need to store ao, wao, and fg, gv -> 2 + 2 * nset sets of size nao
-        blksize = min(ngrids, max(SGX_BLKSIZE,
-                      int(max_memory*1e6/8/((2 + 2 * nset) * nao))))
+        # We need to store ao, wao, and fg, gv -> 2 + 2 * nset sets of size nao,
+        # i.e. (2 + 2 * nset) * nao doubles for each grid point. When the
+        # remaining memory cannot hold all grid points at once, they are
+        # processed in blocks. Each block must start at a multiple of BLKSIZE,
+        # because screen_index has one row for every BLKSIZE points. The block
+        # size is therefore rounded down to a multiple of SGX_BLKSIZE, which
+        # is a multiple of BLKSIZE.
+        blksize = max(SGX_BLKSIZE, int(max_memory*1e6/8/((2 + 2 * nset) * nao)))
+        blksize = min(ngrids, blksize // SGX_BLKSIZE * SGX_BLKSIZE)
     if sgx.fit_ovlp:
         for i0, i1 in lib.prange(0, ngrids, blksize):
             assert i0 % BLKSIZE == 0
