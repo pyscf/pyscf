@@ -209,7 +209,7 @@ if(BUILD_LIBCINT)
 endif() # BUILD_LIBCINT
 
 option(ENABLE_LIBXC "Using libxc for XC functional library" ON)
-option(ENABLE_XCFUN "Using xcfun for XC functional library" ON)
+option(ENABLE_XCFUN "Using xcfun for XC functional library" OFF)
 option(BUILD_LIBXC "Download and build libxc library" ON)
 option(BUILD_XCFUN "Download and build xcfun library" ON)
 
