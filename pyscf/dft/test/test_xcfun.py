@@ -34,6 +34,9 @@ def setUpModule():
         mf = dft.RKS(mol)
         mf.grids.atom_grid = {"H": (50, 110)}
         mf.prune = None
+        # The reference values below fingerprint the AO/rho values on this
+        # particular set of grid points, so keep every point.
+        mf.grids.becke_weight_cutoff = 0
         mf.grids.build(with_non0tab=False, sort_grids=False)
         ao = dft.numint.eval_ao(mol, mf.grids.coords, deriv=1)
         rho = dft.numint.eval_rho(mol, ao, dm, xctype='GGA', with_lapl=True)
