@@ -269,7 +269,7 @@ static void inner_prod_pxp(double *gout, double *g, int *idx, FTEnvVars *envs, i
 }
 
 int GTO_ft_pxp_cart(double *outR, double *outI, int *shls, int *dims,
-                    void (*eval_gz)(), double complex fac,
+                    FPtr_eval_gz eval_gz, double complex fac,
                     double *Gv, double *b, int *gxyz, int *gs, int nGv, int block_size,
                     int *atm, int natm, int *bas, int nbas, double *env, double *cache)
 {
@@ -282,7 +282,7 @@ int GTO_ft_pxp_cart(double *outR, double *outI, int *shls, int *dims,
 }
 
 int GTO_ft_pxp_sph(double *outR, double *outI, int *shls, int *dims,
-                   void (*eval_gz)(), double complex fac,
+                   FPtr_eval_gz eval_gz, double complex fac,
                    double *Gv, double *b, int *gxyz, int *gs, int nGv, int block_size,
                    int *atm, int natm, int *bas, int nbas, double *env, double *cache)
 {

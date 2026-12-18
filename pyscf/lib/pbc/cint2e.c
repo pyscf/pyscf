@@ -35,7 +35,8 @@ int compiled_with_qcint = 0;
 
 void CINTinit_int2e_EnvVars(CINTEnvVars *envs, int *ng, int *shls,
                             int *atm, int natm, int *bas, int nbas, double *env);
-extern void CINTgout2e();
+extern void CINTgout2e(double *gout, double *g, FINT *idx,
+                       CINTEnvVars *envs, FINT gout_empty);
 #ifdef QCINT_VERSION
 extern void CINTgout2e_simd1();
 #endif
