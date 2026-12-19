@@ -13,13 +13,13 @@
 # limitations under the License.
 
 import unittest
+import h5py
 import numpy
 from pyscf import lib
 import pyscf.pbc
 from pyscf import ao2mo, gto
 from pyscf.pbc import gto as pgto
 from pyscf.pbc import scf as pscf
-from pyscf.pbc.df import rsdf
 
 def setUpModule():
     global cell, scaled_center
@@ -56,6 +56,29 @@ class KnownValues(unittest.TestCase):
         mf.xc = "pbe"
         mf.kernel()
         self.assertAlmostEqual(mf.e_tot, -1.0021025295489245, 5)
+
+    def test_jonly_bands(self):
+        kpts = cell.make_kpts([2,1,1])
+        band_kpts = cell.get_abs_kpts([[0, 0, 0], [.173, .117, 0]])
+        mf = pscf.KRKS(cell, kpts).rs_density_fit(auxbasis='weigend')
+        mf.xc = 'pbe'
+        mf.kernel()
+        dm = mf.make_rdm1()
+        energies = mf.get_bands(band_kpts, dm_kpts=dm)[0]
+        with h5py.File(mf.with_df._cderi, 'r') as f:
+            pairs = f['j3c-kptij'][:]
+        self.assertEqual(len(pairs), 3)
+        self.assertLess(abs(pairs[:,0] - pairs[:,1]).max(), 1e-12)
+        ref = pscf.KRKS(cell, kpts).density_fit(auxbasis='weigend')
+        ref.xc = mf.xc
+        expected = ref.get_bands(band_kpts, dm_kpts=dm)[0]
+        self.assertLess(abs(energies - expected).max(), 1e-5)
+        self.assertLess(abs(mf.get_bands(band_kpts, dm_kpts=dm)[0] - energies).max(), 1e-10)
+        new_kpts = cell.get_abs_kpts([[.241, .086, 0]])
+        new_energies = mf.get_bands(new_kpts, dm_kpts=dm)[0]
+        new_expected = ref.get_bands(new_kpts, dm_kpts=dm)[0]
+        self.assertLess(abs(new_energies - new_expected).max(), 1e-5)
+        self.assertLess(abs(mf.get_bands(band_kpts, dm_kpts=dm)[0] - energies).max(), 1e-10)
 
     def test_h2_jonly_k211_shiftedcenter(self):
         kpts = cell.make_kpts([2,1,1],scaled_center=scaled_center)
