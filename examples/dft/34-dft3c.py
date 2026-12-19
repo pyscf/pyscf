@@ -20,6 +20,10 @@ conveniences.  The molecular basis (and ECPs), the XC functional, and
 automatically; density_fit() selects the RI-J auxiliary basis
 (def2-mTZVPP-RIJ) automatically for B97-3c and r2SCAN-3c.
 
+For B97-3c and r2SCAN-3c, elements from Rb on use the def2 ECPs.
+def2-mTZVPP-RIJ covers H-Ar and Fe only, and density_fit() uses
+def2-universal-jfit for the other elements, with a warning.
+
 This example requires the pyscf-dispersion and basis-set-exchange
 packages.
 '''

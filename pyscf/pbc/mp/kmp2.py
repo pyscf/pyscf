@@ -748,14 +748,14 @@ class KMP2(mp2.MP2):
         self.kpts = mf.kpts
         if isinstance(self.kpts, libkpts.KPoints):
             self.nkpts = self.kpts.nkpts
-            self.khelper = kpts_helper.KptsHelper(mf.cell, mf.kpts.kpts)
+            self.khelper = kpts_helper.KptsHelper(mf.cell, mf.kpts.kpts, init_symm_map=False)
             #padding has to be after transformation
             self.mo_energy = self.kpts.transform_mo_energy(mf.mo_energy)
             self.mo_coeff = self.kpts.transform_mo_coeff(mo_coeff)
             self.mo_occ = self.kpts.transform_mo_occ(mo_occ)
         else:
             self.nkpts = len(self.kpts)
-            self.khelper = kpts_helper.KptsHelper(mf.cell, mf.kpts)
+            self.khelper = kpts_helper.KptsHelper(mf.cell, mf.kpts, init_symm_map=False)
             self.mo_energy = mf.mo_energy
             self.mo_coeff = mo_coeff
             self.mo_occ = mo_occ

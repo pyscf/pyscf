@@ -55,6 +55,24 @@ class KnownValues(unittest.TestCase):
     def test_uhf_reference_integrals(self):
         self.check_gradient(scf.UHF, dfj=False, debug=True)
 
+    def test_grad_scanner_dfj(self):
+        # RI-J + SGX-K through a gradient scanner, whose class derives from the
+        # SGX gradient class. This raised a RecursionError.
+        mol = gto.M(atom='H 0 0 0; H 0 0 1.4', unit='Bohr',
+                    basis='sto-3g', verbose=0)
+        for method in (scf.RHF, scf.UHF, dft.RKS, dft.UKS):
+            with self.subTest(method=method.__name__):
+                mf = sgx_fit(method(mol))
+                if isinstance(mf, dft.rks.KohnShamDFT):
+                    mf.xc = 'pbe0'
+                mf.with_df.dfj = True
+                mf.conv_tol = 1e-12
+                mf.kernel()
+                ref = mf.nuc_grad_method().kernel()
+                e_tot, force = mf.nuc_grad_method().as_scanner()(mol)
+                self.assertAlmostEqual(e_tot, mf.e_tot, places=9)
+                np.testing.assert_allclose(force, ref, atol=1e-6)
+
 
 if __name__ == '__main__':
     unittest.main()

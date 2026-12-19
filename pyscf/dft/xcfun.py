@@ -324,6 +324,23 @@ VV10_XC = {
 }
 VV10_XC.update([(key.replace('_', ''), val) for key, val in VV10_XC.items()])
 
+# Placeholder ids for NLC (VV10) names so parse_xc can recognize them.
+# These ids are not XCFun functionals and must not reach libxcfun.
+NLC_MIN_ID = 5000
+
+def _assert_no_nlc_placeholder(xc_code, fn_facs):
+    '''VV10 placeholder ids (>= 5000) are not XCFun functionals.
+
+    Named VV10 functionals map only to these placeholders in this backend; the
+    semilocal part is not available. Passing the ids to libxcfun segfaults
+    (xcfun_enumerate_parameters returns NULL).
+    '''
+    if any(xid >= NLC_MIN_ID for xid, fac in fn_facs):
+        raise NotImplementedError(
+            f'{xc_code} contains a VV10 functional. The semilocal part of VV10 '
+            'functionals is not available in the XCFun backend. Use the libxc '
+            'backend, or a semilocal xc with mf.nlc.')
+
 @lru_cache(100)
 def xc_type(xc_code):
     if xc_code is None:
@@ -332,6 +349,7 @@ def xc_type(xc_code):
         hyb, fn_facs = parse_xc(xc_code)
     else:
         fn_facs = [(xc_code, 1)]  # mimic fn_facs
+    _assert_no_nlc_placeholder(xc_code, fn_facs)
 
     if not fn_facs:
         return 'HF'
@@ -365,12 +383,12 @@ def is_gga(xc_code):
 
 # Assign a temporary Id to VV10 functionals. parse_xc function needs them to
 # parse NLC functionals
-XC_CODES.update([(key, 5000+i) for i, key in enumerate(VV10_XC)])
-VV10_XC.update([(5000+i, VV10_XC[key]) for i, key in enumerate(VV10_XC)])
+XC_CODES.update([(key, NLC_MIN_ID+i) for i, key in enumerate(VV10_XC)])
+VV10_XC.update([(NLC_MIN_ID+i, VV10_XC[key]) for i, key in enumerate(VV10_XC)])
 
 def is_nlc(xc_code):
     fn_facs = parse_xc(xc_code)[1]
-    return any(xid >= 5000 for xid, c in fn_facs)
+    return any(xid >= NLC_MIN_ID for xid, c in fn_facs)
 
 def nlc_coeff(xc_code):
     '''Get NLC coefficients
@@ -382,7 +400,7 @@ def nlc_coeff(xc_code):
     fn_facs = parse_xc(xc_code)[1]
     nlc_pars = []
     for xid, fac in fn_facs:
-        if xid >= 5000:
+        if xid >= NLC_MIN_ID:
             nlc_pars.append((VV10_XC[xid], fac))
     return tuple(nlc_pars)
 
@@ -1037,6 +1055,7 @@ def eval_xc1(xc_code, rho, spin=0, deriv=1, omega=None):
         rho = numpy.asarray(rho[...,[0,1,2,3,5],:], order='C')
 
     hyb, fn_facs = parse_xc(xc_code)
+    _assert_no_nlc_placeholder(xc_code, fn_facs)
     if omega is not None:
         hyb = hyb[:2] + (float(omega),)
 
