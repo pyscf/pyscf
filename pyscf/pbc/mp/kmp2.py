@@ -86,7 +86,8 @@ def kernel(mp, mo_energy, mo_coeff, verbose=logger.NOTE, with_t2=WITH_T2):
     if with_t2:
         mem_fixed += (nkpts**3 * (nocc * nvir)**2) * dsize / 1e6
 
-    mem_per_i = (nkpts + 4) * nocc * nvir**2 * dsize / 1e6
+    nbuf = min(nkpts, 2)
+    mem_per_i = (nbuf + 4) * nocc * nvir**2 * dsize / 1e6
     if mp.blksize is not None:
         blksize = int(mp.blksize)
     else:
@@ -122,51 +123,62 @@ def kernel(mp, mo_energy, mo_coeff, verbose=logger.NOTE, with_t2=WITH_T2):
     if with_df_ints:
         Lov = _init_mp_df_eris(mp)
 
-    oovv_buf = np.empty((nkpts,blksize,nocc,nvir,nvir), dtype=dtype)
+    oovv_buf = np.empty((nbuf, blksize, nocc, nvir, nvir), dtype=dtype)
 
     emp2_ss = emp2_os = 0.
     for ki in range(nkpts):
-        for kj in range(nkpts):
+        # The GDF dot product is symmetric under exchange of electron pairs.
+        # The explicit AO2MO path still evaluates each ordered occupied pair.
+        for kj in range(ki + 1 if with_df_ints else nkpts):
+            weight = 2 if with_df_ints and ki != kj else 1
+            virtual_pairs = [(ka, kb) for ka, kb in enumerate(kconserv[ki, :, kj])
+                             if ka <= kb]
             for i0, i1 in occ_blocks:
                 ni = i1 - i0
-                oovv_ij = oovv_buf[:,:ni]
-                for ka in range(nkpts):
-                    kb = kconserv[ki,ka,kj]
-                    # (ia|jb)
-                    if with_df_ints:
-                        oovv_ij[ka] = (1./nkpts) * einsum("Lia,Ljb->iajb", Lov[ki, ka][:,i0:i1],
-                                                          Lov[kj, kb]).transpose(0,2,1,3)
-                    else:
-                        orbo_i = mo_coeff[ki][:,i0:i1]
-                        orbo_j = mo_coeff[kj][:,:nocc]
-                        orbv_a = mo_coeff[ka][:,nocc:]
-                        orbv_b = mo_coeff[kb][:,nocc:]
-                        oovv_ij[ka] = fao2mo((orbo_i,orbv_a,orbo_j,orbv_b),
-                                             (mp.kpts[ki],mp.kpts[ka],mp.kpts[kj],mp.kpts[kb]),
-                                             compact=False).reshape(ni,nvir,nocc,nvir).transpose(0,2,1,3) / nkpts
-                for ka in range(nkpts):
-                    kb = kconserv[ki,ka,kj]
+                oovv_ij = oovv_buf[:, :ni]
+                for ka, kb in virtual_pairs:
+                    # Each direct and exchange contraction needs only this pair
+                    # of virtual momentum blocks.
+                    momenta = ((ka, kb),) if ka == kb else ((ka, kb), (kb, ka))
+                    for slot, (a, b) in enumerate(momenta):
+                        if with_df_ints:
+                            eri = einsum('Lia,Ljb->iajb', Lov[ki, a][:, i0:i1], Lov[kj, b])
+                            oovv_ij[slot] = (1. / nkpts) * eri.transpose(0, 2, 1, 3)
+                        else:
+                            orbo_i = mo_coeff[ki][:, i0:i1]
+                            orbo_j = mo_coeff[kj][:, :nocc]
+                            orbv_a = mo_coeff[a][:, nocc:]
+                            orbv_b = mo_coeff[b][:, nocc:]
+                            eri = fao2mo((orbo_i, orbv_a, orbo_j, orbv_b),
+                                         (mp.kpts[ki], mp.kpts[a], mp.kpts[kj], mp.kpts[b]),
+                                         compact=False).reshape(ni, nvir, nocc, nvir)
+                            oovv_ij[slot] = eri.transpose(0, 2, 1, 3) / nkpts
+                        del eri
 
-                    # Remove zero/padded elements from denominator
-                    eia = LARGE_DENOM * np.ones((nocc, nvir), dtype=mo_energy[0].dtype)
-                    n0_ovp_ia = np.ix_(nonzero_opadding[ki], nonzero_vpadding[ka])
-                    eia[n0_ovp_ia] = (mo_e_o[ki][:,None] - mo_e_v[ka])[n0_ovp_ia]
+                    for slot, (a, b) in enumerate(momenta):
+                        # Remove zero/padded elements from the denominator.
+                        eia = LARGE_DENOM * np.ones((nocc, nvir), dtype=mo_energy[0].dtype)
+                        n0_ovp_ia = np.ix_(nonzero_opadding[ki], nonzero_vpadding[a])
+                        eia[n0_ovp_ia] = (mo_e_o[ki][:, None] - mo_e_v[a])[n0_ovp_ia]
 
-                    ejb = LARGE_DENOM * np.ones((nocc, nvir), dtype=mo_energy[0].dtype)
-                    n0_ovp_jb = np.ix_(nonzero_opadding[kj], nonzero_vpadding[kb])
-                    ejb[n0_ovp_jb] = (mo_e_o[kj][:,None] - mo_e_v[kb])[n0_ovp_jb]
+                        ejb = LARGE_DENOM * np.ones((nocc, nvir), dtype=mo_energy[0].dtype)
+                        n0_ovp_jb = np.ix_(nonzero_opadding[kj], nonzero_vpadding[b])
+                        ejb[n0_ovp_jb] = (mo_e_o[kj][:, None] - mo_e_v[b])[n0_ovp_jb]
 
-                    eijab = lib.direct_sum('ia,jb->ijab',eia[i0:i1],ejb)
-                    t2_ijab = np.conj(oovv_ij[ka]/eijab)
-                    eijab = None
-                    if with_t2:
-                        t2[ki, kj, ka, i0:i1] = t2_ijab
-                    edi = einsum('ijab,ijab', t2_ijab, oovv_ij[ka]).real * 2
-                    exi = -einsum('ijab,ijba', t2_ijab, oovv_ij[kb]).real
-                    emp2_ss += edi*0.5 + exi
-                    emp2_os += edi*0.5
-                    t2_ijab = None
-            oovv_ij = None
+                        eijab = lib.direct_sum('ia,jb->ijab', eia[i0:i1], ejb)
+                        direct = oovv_ij[slot]
+                        exchange = oovv_ij[len(momenta) - 1 - slot]
+                        t2_ijab = np.conj(direct / eijab)
+                        if with_t2:
+                            t2[ki, kj, a, i0:i1] = t2_ijab
+                            if weight == 2:
+                                t2[kj, ki, b, :, i0:i1] = t2_ijab.transpose(1, 0, 3, 2)
+
+                        ed = einsum('ijab,ijab', t2_ijab, direct).real
+                        ex = einsum('ijab,ijba', t2_ijab, exchange).real
+                        emp2_os += weight * ed
+                        emp2_ss += weight * (ed - ex)
+                        del eijab, t2_ijab
 
     log.timer("KMP2", *cput0)
 
