@@ -29,7 +29,7 @@ from pyscf import scf
 from pyscf.scf import hf
 from pyscf.scf import _vhf
 from pyscf.scf import jk
-from pyscf.scf.dispersion import parse_dft
+from pyscf.scf.dispersion import parse_dft, _pbc_nlc_functionals
 from pyscf.dft import gen_grid
 from pyscf.dft import numint
 from pyscf import __config__
@@ -407,6 +407,11 @@ class KohnShamDFT:
         if self.nlc == False (or 0), nlc is disabled regardless the value of self.xc
         if self.nlc == 'vv10', do nlc (vv10) regardless the value of self.xc
         if self.nlc == '', determined by self.xc, certain xc allows the nlc part
+
+        The rVV10 and vdW-DF kernels of the functionals in
+        pyscf.scf.dispersion._pbc_nlc_functionals (e.g. xc = 'wb97x-rv' or
+        nlc = 'vdw-df2') are only available for periodic systems and raise
+        NotImplementedError.
         '''
         xc, nlc, _ = parse_dft(self.xc)
         # If nlc is disabled via self.xc
@@ -419,6 +424,13 @@ class KohnShamDFT:
         # If nlc is disabled via self.nlc
         if self.nlc == 0:
             return False
+
+        if not nlc and isinstance(self.nlc, str):
+            nlc = _pbc_nlc_functionals.get(self.nlc.lower(), (None, ''))[1]
+        if nlc:
+            raise NotImplementedError(
+                f'{nlc} nonlocal correlation (xc = {self.xc}, nlc = {self.nlc}) '
+                'for molecules. It is available for periodic systems in pyscf.pbc.dft')
 
         xc_has_nlc = self._numint.is_nlc(xc)
         return self.nlc == 'vv10' or self.nlc == 'VV10' or xc_has_nlc

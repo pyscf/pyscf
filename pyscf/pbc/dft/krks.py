@@ -79,7 +79,7 @@ def get_veff(ks, cell=None, dm=None, dm_last=None, vhf_last=None, hermi=1,
             assert ni.is_nlc(ks.nlc)
             xc = ks.nlc
         n, enlc, vnlc = ni.nr_nlc_vxc(cell, ks.nlcgrids, xc, dm, 0, hermi, kpts,
-                                      max_memory=max_memory)
+                                      kpts_band, max_memory=max_memory)
         exc += enlc
         vxc += vnlc
         logger.info(ks, 'nelec with nlc grids = %s', n)

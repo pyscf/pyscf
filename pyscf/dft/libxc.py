@@ -539,10 +539,11 @@ def parse_xc(description):
         return parse_xc('%s,%s' % tuple(description))
 
     description = description.upper()
+    from pyscf.scf import dispersion
     if ('-D3' in description or '-D4' in description or
-            description.endswith(('-3C', '_3C'))):
-        from pyscf.scf.dispersion import parse_dft
-        description, _, _ = parse_dft(description)
+            description.endswith(('-3C', '_3C')) or
+            description.lower() in dispersion._pbc_nlc_functionals):
+        description, _, _ = dispersion.parse_dft(description)
         description = description.upper()
 
     def assign_omega(omega, hyb_or_sr, lr=0):

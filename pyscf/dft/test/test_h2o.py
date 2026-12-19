@@ -385,6 +385,15 @@ class KnownValues(unittest.TestCase):
         vxc = method.get_veff(h2o, dm, dm, vxc)
         self.assertAlmostEqual(lib.fp(vxc), 23.05881308880983, 8)
 
+    def test_nlc_pbc_only(self):
+        # The rVV10 and vdW-DF kernels are only implemented in pyscf.pbc.dft.
+        # For molecules they must raise instead of dropping the nonlocal term.
+        method = dft.RKS(h2o, xc='vdw-df2')
+        self.assertRaises(NotImplementedError, method.do_nlc)
+        method = dft.RKS(h2o, xc='pbe')
+        method.nlc = 'rvv10'
+        self.assertRaises(NotImplementedError, method.do_nlc)
+
     def test_nr_rks_nlc_small_memory(self):
         method = dft.RKS(h2o)
         dm = method.get_init_guess()
