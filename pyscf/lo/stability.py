@@ -38,6 +38,62 @@ def stability_newton(mlo, verbose=None, return_status=False, nroots=STAB_NROOTS,
         return mo
 
 
+def stability_loop(mlo, verbose=None, return_status=False, max_cycle=10,
+                   backend='newton'):
+    '''Repeat the stability analysis and localization until stable.
+
+    The orbitals are expected to be localized first, e.g. by calling
+    `mlo.kernel()`. When a negative curvature mode is found, the orbitals
+    returned by the stability analysis are used as the initial guess of the
+    next localization. The loop stops when no instability is found or after
+    `max_cycle` attempts.
+
+    Args:
+        mlo : OrbitalLocalizer
+            Localization optimizer. It must provide the `kernel` method and
+            the stability analysis selected by `backend`.
+
+    Kwargs:
+        verbose : int
+            Print level. Default is `mlo.verbose`.
+        return_status : bool
+            If True, also return whether the final orbitals are stable.
+        max_cycle : int
+            Maximum number of stability analysis attempts. Default is 10.
+        backend : str
+            Stability analysis to use. `'newton'` (default) calls
+            `mlo.stability`; `'jacobi'` calls `mlo.stability_jacobi`, the
+            Jacobi-sweep check of Pipek-Mezey localization.
+
+    Returns:
+        Localized orbitals if `return_status` is False; otherwise the tuple
+        (mo_coeff, stable).
+    '''
+    log = logger.new_logger(mlo, verbose)
+    backend = backend.lower()
+    if backend == 'newton':
+        stability = mlo.stability
+    elif backend == 'jacobi':
+        if not hasattr(mlo, 'stability_jacobi'):
+            raise ValueError(f'{mlo.__class__.__name__} does not support the '
+                             'Jacobi stability backend')
+        stability = mlo.stability_jacobi
+    else:
+        raise ValueError(f'Unknown stability backend {backend!r}')
+    mo_coeff = mlo.mo_coeff
+    stable = False
+    for icyc in range(max_cycle):
+        mo_coeff, stable = stability(verbose=log.verbose, return_status=True)
+        if stable:
+            break
+        log.info('Try to optimize orbitals until stable, attempt %d', icyc+1)
+        mo_coeff = mlo.kernel(mo_coeff)
+    if not stable:
+        log.warn('Stability optimization failed after %d attempts', max_cycle)
+    mlo.mo_coeff = mo_coeff
+    return (mo_coeff, stable) if return_status else mo_coeff
+
+
 def pipek_stability_jacobi(mlo, verbose=None, return_status=False):
     ''' Check Jacobi-sweep stability for PM localization.
     '''

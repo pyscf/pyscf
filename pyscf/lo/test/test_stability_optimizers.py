@@ -53,6 +53,52 @@ class KnownValues(unittest.TestCase):
         self.assertTrue(stable)
         np.testing.assert_allclose(again, coeff, atol=1e-10)
 
+    def test_pipek_stability_loop_jacobi(self):
+        localizer = lo.PM(self.mol, self.occupied)
+        localizer.kernel()
+        coeff, stable = localizer.stability_loop(
+            backend='jacobi', return_status=True)
+        self.assertTrue(stable)
+        self.assertLess(np.linalg.norm(localizer.get_grad()), 1e-4)
+        np.testing.assert_allclose(coeff @ coeff.T,
+                                   self.occupied @ self.occupied.T, atol=1e-10)
+
+    def test_stability_loop_jacobi_backend_requires_method(self):
+        localizer = lo.Boys(self.mol, self.occupied)
+        with self.assertRaisesRegex(ValueError, 'Jacobi stability backend'):
+            localizer.stability_loop(backend='jacobi')
+
+
+class SymmetricPair(unittest.TestCase):
+    '''Boys localization of the symmetric sigma_g/sigma_u pair of linear H4.'''
+    @classmethod
+    def setUpClass(cls):
+        cls.mol = gto.M(atom='H 0 0 -3; H 0 0 -1; H 0 0 1; H 0 0 3',
+                        unit='Bohr', basis='cc-pvdz', verbose=0)
+        cls.mf = scf.RHF(cls.mol).run()
+        cls.occupied = cls.mf.mo_coeff[:, :2]
+
+    def test_boys_stability_loop(self):
+        # Regression test for issue #3513. The delocalized sigma_g/sigma_u
+        # pair is a stationary maximum of the Boys spread, and the plain
+        # kernel() returns it unchanged. The stability loop must escape the
+        # maximum and localize the pair at its minimum (the 45-degree pair).
+        angle = np.pi / 4
+        rotation = np.array([[np.cos(angle), -np.sin(angle)],
+                             [np.sin(angle), np.cos(angle)]])
+        expected = lo.Boys(self.mol, self.occupied @ rotation).cost_function()
+        self.assertAlmostEqual(expected, 7.5360, 3)
+
+        localizer = lo.Boys(self.mol, self.occupied)
+        localizer.kernel()
+        coeff, stable = localizer.stability_loop(return_status=True)
+        self.assertTrue(stable)
+        self.assertAlmostEqual(localizer.cost_function(), expected, 8)
+        overlap = self.mol.intor_symmetric('int1e_ovlp')
+        np.testing.assert_allclose(coeff.T @ overlap @ coeff, np.eye(2), atol=1e-10)
+        np.testing.assert_allclose(coeff @ coeff.T,
+                                   self.occupied @ self.occupied.T, atol=1e-10)
+
 
 if __name__ == '__main__':
     unittest.main()
