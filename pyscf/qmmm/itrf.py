@@ -206,6 +206,14 @@ class QMMMSCF(QMMM):
         obj = qmmm_for_scf(obj, self.mm_mol)
         return lib.to_gpu(self, obj)
 
+    def density_fit(self, auxbasis=None, with_df=None, only_dfj=False):
+        # Density fitting is applied to the underlying SCF method. If the
+        # density fitting class wrapped the QM/MM class, its nuc_grad_method
+        # would be called instead of the one below and the contributions
+        # of the MM charges to the nuclear gradients would be missing.
+        obj = self.undo_qmmm().density_fit(auxbasis, with_df, only_dfj)
+        return qmmm_for_scf(obj, self.mm_mol)
+
     def nuc_grad_method(self):
         scf_grad = super().nuc_grad_method()
         return qmmm_grad_for_scf(scf_grad)
