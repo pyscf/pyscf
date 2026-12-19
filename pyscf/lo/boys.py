@@ -22,7 +22,7 @@ Foster-Boys localization
 
 
 import numpy
-from functools import partial, reduce
+from functools import reduce
 
 from pyscf import lib
 from pyscf.lib import logger
@@ -70,13 +70,13 @@ def kernel(localizer, mo_coeff=None, callback=None, verbose=None):
     log.info('Init f(x)= %.14g  |g|= %g', e0, norm_gorb)
 
     if localizer.algorithm == 'ciah':
-        rotate_orb_cc = ciah.rotate_orb_cc
+        rotaiter = ciah.rotate_orb_cc(localizer, u0, conv_tol_grad, verbose=log.verbose-1)
     elif localizer.algorithm == 'bfgs':
-        rotate_orb_cc = partial(bfgs.rotate_orb_cc, maximize=localizer.maximize)
+        rotaiter = bfgs.rotate_orb_cc(localizer, u0, conv_tol_grad, verbose=log.verbose-1,
+                                      maximize=localizer.maximize)
     else:
         raise KeyError('Unknown algorithm %s' % (str(localizer.algorithm)))
 
-    rotaiter = rotate_orb_cc(localizer, u0, conv_tol_grad, verbose=log.verbose-1)
     u, g_orb, stat = next(rotaiter)
     cput1 = log.timer('initializing CIAH', *cput1)
 
@@ -94,11 +94,9 @@ def kernel(localizer, mo_coeff=None, callback=None, verbose=None):
                  imacro+1, e, de, norm_gorb, stat.tot_kf+1, stat.tot_hop)
         cput1 = log.timer('cycle= %d'%(imacro+1), *cput1)
 
-        restart = u0
         if (norm_gorb < conv_tol_grad and abs(de) < localizer.conv_tol
                 and stat.tot_hop < localizer.ah_max_cycle):
-            restart = localizer._escape_stationary_point(u0)
-            conv = restart is u0
+            conv = True
 
         if callable(callback):
             callback(locals())
@@ -106,17 +104,7 @@ def kernel(localizer, mo_coeff=None, callback=None, verbose=None):
         if conv:
             break
 
-        if restart is not u0:
-            if imacro + 1 == localizer.max_cycle:
-                break
-            rotaiter.close()
-            u0 = restart
-            e_last = localizer.cost_function(u0)
-            rotaiter = rotate_orb_cc(localizer, u0, conv_tol_grad,
-                                     verbose=log.verbose-1)
-            u, g_orb, stat = next(rotaiter)
-        else:
-            u, g_orb, stat = rotaiter.send(u0)
+        u, g_orb, stat = rotaiter.send(u0)
         tot_kf += stat.tot_kf
         tot_hop += stat.tot_hop
 
@@ -243,9 +231,6 @@ class OrbitalLocalizer(lib.StreamObject, ciah.CIAHOptimizerMixin):
         dr = numpy.cos(numpy.arange(self.pdim)) * 1e-3
         return self.extract_rotation(dr)
 
-    def _escape_stationary_point(self, u):
-        return u
-
     def init_guess_by_atomic(self):
         return atomic_init_guess(self.mol, self.mo_coeff)
 
@@ -331,8 +316,13 @@ class Boys(OrbitalLocalizer):
 
     '''
 
+    # Opt in to a curvature check at the initial guess only.
+    stabilize_initial_guess = False
+    _keys = OrbitalLocalizer._keys | {'stabilize_initial_guess'}
+
     def _perturb_initial_guess(self, u0, random_guess):
-        if random_guess or not self._use_curvature_escape():
+        if (not self.stabilize_initial_guess or random_guess
+                or not self._use_curvature_escape()):
             return super()._perturb_initial_guess(u0, random_guess)
         return self._escape_stationary_point(u0)
 
@@ -341,9 +331,6 @@ class Boys(OrbitalLocalizer):
                 and self.pdim > 0 and not numpy.iscomplexobj(self.mo_coeff))
 
     def _escape_stationary_point(self, u0):
-        if not self._use_curvature_escape():
-            return u0
-
         # A small gradient does not distinguish a minimum from a saddle.
         # Use the same Hessian action as CIAH rather than forming the Hessian.
         g, hop, hdiag = self.gen_g_hop(u0)
@@ -367,7 +354,7 @@ class Boys(OrbitalLocalizer):
         if numpy.dot(g, direction) > 0:
             direction = -direction
         e0 = self.cost_function(u0)
-        # Do not restart on a decrease comparable to objective roundoff.
+        # Ignore decreases comparable to objective roundoff.
         cutoff = e0 - 32 * numpy.finfo(float).eps * max(1, abs(e0))
         for step in .25 * .5 ** numpy.arange(8):
             for sign in (1, -1):
