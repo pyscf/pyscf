@@ -82,6 +82,13 @@ else:
                          'these plugins through the environment variable '
                          'PYSCF_EXT_PATH\n' % '\n'.join(__path__[1:]))
 
+# NumPy and SciPy ship their own OpenBLAS pthread pools. After each BLAS call
+# their workers spin for 1 << OPENBLAS_THREAD_TIMEOUT timer cycles (~90 ms at
+# the default 28) before sleeping, which can oversubscribe the CPU alongside
+# PySCF's OpenMP threads. OpenBLAS reads this variable when its shared library
+# is loaded, so it must be set before importing numpy. See discussion #3011.
+os.environ.setdefault('OPENBLAS_THREAD_TIMEOUT', '22')
+
 import numpy
 if numpy.__version__[:5] in ('1.16.', '1.17.'):
     # Numpy memory leak bug https://github.com/numpy/numpy/issues/13808

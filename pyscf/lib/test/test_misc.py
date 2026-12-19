@@ -149,6 +149,28 @@ class KnownValues(unittest.TestCase):
                     self.assertNotEqual(f.driver, 'core')
                     numpy.testing.assert_array_equal(f['values'], numpy.arange(5))
 
+    def test_openblas_thread_timeout_default(self):
+        # OPENBLAS_THREAD_TIMEOUT must be set before numpy loads its OpenBLAS
+        # so that pip wheels do not oversubscribe the CPU (issue #3011).
+        import os
+        import subprocess
+        import sys
+
+        code = ('import pyscf, os; '
+                'print(os.environ.get("OPENBLAS_THREAD_TIMEOUT"))')
+        env = os.environ.copy()
+        env.pop('OPENBLAS_THREAD_TIMEOUT', None)
+        env['PYTHONPATH'] = os.pathsep.join(
+            [os.path.dirname(os.path.dirname(lib.__file__))] +
+            [p for p in env.get('PYTHONPATH', '').split(os.pathsep) if p])
+
+        out = subprocess.check_output([sys.executable, '-c', code], env=env, text=True)
+        self.assertEqual(out.strip(), '22')
+
+        env['OPENBLAS_THREAD_TIMEOUT'] = '20'
+        out = subprocess.check_output([sys.executable, '-c', code], env=env, text=True)
+        self.assertEqual(out.strip(), '20')
+
 
 if __name__ == "__main__":
     unittest.main()
