@@ -125,6 +125,32 @@ class Water(unittest.TestCase):
         test1(mo_coeff + np.cos(mo_coeff)*0.01j)    # complex orbitals
 
 
+class InitialCurvature(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mol = gto.M(atom='H 0 0 0', spin=1, basis='cc-pvdz', verbose=0)
+        overlap = cls.mol.intor_symmetric('int1e_ovlp')
+        ao = lo.orth.schmidt(overlap)
+        cls.orbitals = ao[:, [0, 2, 3, 4]]
+
+    def test_stationary_guess_decreases_spread(self):
+        localizer = lo.Boys(self.mol, self.orbitals).set(stabilize_initial_guess=True)
+        np.testing.assert_allclose(localizer.get_grad(), 0, atol=1e-12)
+        u0 = localizer.get_init_guess(None)
+        self.assertLess(localizer.cost_function(u0),
+                        localizer.cost_function() - 1e-6)
+
+    def test_default_guess_is_unchanged(self):
+        localizer = lo.Boys(self.mol, self.orbitals)
+        dr = np.cos(np.arange(localizer.pdim)) * 1e-3
+        np.testing.assert_allclose(localizer.get_init_guess(None),
+                                   localizer.extract_rotation(dr), atol=1e-12)
+
+    def test_flat_guess_is_not_perturbed(self):
+        localizer = lo.Boys(self.mol, self.orbitals[:, 1:]).set(stabilize_initial_guess=True)
+        np.testing.assert_array_equal(localizer.get_init_guess(None), np.eye(3))
+
+
 if __name__ == "__main__":
     print("Full Tests for Boys")
     unittest.main()

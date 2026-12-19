@@ -219,14 +219,17 @@ class OrbitalLocalizer(lib.StreamObject, ciah.CIAHOptimizerMixin):
             u0 = self.init_guess_by_cholesky()
         else:
             u0 = self.identity_rotation()
-        if (isinstance(key, str) and key.lower().startswith('rand')
-            or numpy.linalg.norm(self.get_grad(u0)) < 1e-5):
-            logger.warn(self, 'Initial orbitals are close to convergence. Adding a '
-                        'small perturbation.')
-            # Add noise to kick initial guess out of saddle point
-            dr = numpy.cos(numpy.arange(self.pdim)) * 1e-3
-            u0 = self.extract_rotation(dr)
+        random_guess = isinstance(key, str) and key.lower().startswith('rand')
+        if random_guess or numpy.linalg.norm(self.get_grad(u0)) < 1e-5:
+            u0 = self._perturb_initial_guess(u0, random_guess)
         return u0
+
+    def _perturb_initial_guess(self, u0, random_guess):
+        logger.warn(self, 'Initial orbitals are close to convergence. Adding a '
+                    'small perturbation.')
+        # Add noise to kick initial guess out of saddle point
+        dr = numpy.cos(numpy.arange(self.pdim)) * 1e-3
+        return self.extract_rotation(dr)
 
     def init_guess_by_atomic(self):
         return atomic_init_guess(self.mol, self.mo_coeff)
@@ -312,6 +315,54 @@ class Boys(OrbitalLocalizer):
             Localized orbitals
 
     '''
+
+    # Opt in to a curvature check at the initial guess only.
+    stabilize_initial_guess = False
+    _keys = OrbitalLocalizer._keys | {'stabilize_initial_guess'}
+
+    def _perturb_initial_guess(self, u0, random_guess):
+        if (not self.stabilize_initial_guess or random_guess
+                or not self._use_curvature_escape()):
+            return super()._perturb_initial_guess(u0, random_guess)
+        return self._escape_stationary_point(u0)
+
+    def _use_curvature_escape(self):
+        return (self.algorithm in ('ciah', 'bfgs') and not self.maximize
+                and self.pdim > 0 and not numpy.iscomplexobj(self.mo_coeff))
+
+    def _escape_stationary_point(self, u0):
+        # A small gradient does not distinguish a minimum from a saddle.
+        # Use the same Hessian action as CIAH rather than forming the Hessian.
+        g, hop, hdiag = self.gen_g_hop(u0)
+        axis = numpy.zeros_like(g)
+        axis[hdiag.argmin()] = 1
+        guesses = [axis]
+        if self.pdim > 1:
+            # The lowest diagonal direction alone can miss coupled modes.
+            # Use a local fixed seed, leaving the global RNG untouched.
+            rng = numpy.random.default_rng(0)
+            guesses.extend(rng.standard_normal((2, self.pdim)))
+        eig, direction = lib.davidson(hop, guesses, hdiag, tol=1e-8,
+                                     max_cycle=self.ah_max_cycle,
+                                     max_memory=self.mol.max_memory,
+                                     verbose=logger.ERROR)
+        if eig >= -1e-5:
+            return u0
+
+        # Try the sign preferred by the remaining gradient first; verify
+        # actual spread descent rather than relying on the quadratic model.
+        if numpy.dot(g, direction) > 0:
+            direction = -direction
+        e0 = self.cost_function(u0)
+        # Ignore decreases comparable to objective roundoff.
+        cutoff = e0 - 32 * numpy.finfo(float).eps * max(1, abs(e0))
+        for step in .25 * .5 ** numpy.arange(8):
+            for sign in (1, -1):
+                u = self.extract_rotation(sign * step * direction, u0)
+                if self.cost_function(u) < cutoff:
+                    logger.info(self, 'Following a negative-curvature Boys rotation.')
+                    return u
+        return u0
 
     def gen_g_hop(self, u=None):
         mo_coeff = self.rotate_orb(u)
