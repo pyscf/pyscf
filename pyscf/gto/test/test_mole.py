@@ -427,6 +427,17 @@ C    SP
                     basis={'default':'321g', 'O1': 'sto3g'})
         self.assertEqual(sorted(mol._basis.keys()), ['H', 'O1'])
 
+    def test_default_basis_tagged_atom_priority(self):
+        atom = 'H@1 0 0 0; H:2 0 0 1; H 0 0 2; He 0 0 3'
+        for hydrogen in ('h', 1):
+            with self.subTest(hydrogen=hydrogen):
+                mol = gto.M(atom=atom, spin=1, verbose=0,
+                            basis={'default': 'sto3g', hydrogen: '631g',
+                                   'h:2': 'ccpvdz'})
+                aoslice = mol.aoslice_by_atom()
+                self.assertEqual((aoslice[:, 3] - aoslice[:, 2]).tolist(),
+                                 [2, 5, 2, 1])
+
     def test_parse_pople_basis(self):
         self.assertEqual(len(gto.basis.load('6-31G(d)'      , 'H')), 2)
         self.assertEqual(len(gto.basis.load('6-31G(d)'      , 'C')), 6)

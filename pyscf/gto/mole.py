@@ -2604,7 +2604,7 @@ class MoleBase(lib.StreamObject):
         uniq_atoms = {a[0] for a in self._atom}
 
         if self.basis:
-            _basis = _parse_default_basis(self.basis, uniq_atoms)
+            _basis = _parse_default_basis(self.basis, uniq_atoms, inherit_element=True)
             self._basis = self.format_basis(_basis)
         elif basis is not None:
             # An explicit empty basis clears it. With no basis argument,
@@ -2707,7 +2707,7 @@ class MoleBase(lib.StreamObject):
                             f'include an ECP. Recommended ECP: {ecp}.')
         elif isinstance(self.basis, dict) and isinstance(self.ecp, dict):
             uniq_atoms = {a[0] for a in self._atom}
-            basis = _parse_default_basis(self.basis, uniq_atoms)
+            basis = _parse_default_basis(self.basis, uniq_atoms, inherit_element=True)
             # The keys of .basis and .ecp may be nuclear charges, lower case
             # symbols or labelled symbols, so they cannot be compared directly.
             # build() has already resolved the 'default' entry of .ecp,
@@ -4027,12 +4027,17 @@ class Mole(MoleBase):
         else: # Mole class is defined in gpu4pyscf 1.5 or newer
             return self
 
-def _parse_default_basis(basis, uniq_atoms):
+def _parse_default_basis(basis, uniq_atoms, *, inherit_element=False):
     if isinstance(basis, (str, tuple, list)):
         # default basis for all atoms
         _basis = {a: basis for a in uniq_atoms}
     elif 'default' in basis:
         default_basis = basis['default']
+        if inherit_element:
+            # Keep element entries available to make_env's tagged-atom fallback.
+            explicit = {_atom_symbol(key) for key in basis if key != 'default'}
+            uniq_atoms = (a for a in uniq_atoms
+                          if a not in explicit and _rm_digit(a) not in explicit)
         _basis = {a: default_basis for a in uniq_atoms}
         _basis.update(basis)
         del _basis['default']
