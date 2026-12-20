@@ -30,11 +30,6 @@
 #define LL 0
 #define SS 1
 #define SL 2
-#define LS 3
-
-#define GAUNT_LL 0
-#define GAUNT_SS 1
-#define GAUNT_LS 2 // in gaunt_lssl screening, put order to ll, ss, ls
 
 int int2e_spinor();
 int int2e_spsp1spsp2_spinor();
@@ -77,17 +72,9 @@ int CVHFrkbllll_vkscreen(int *shls, CVHFOpt *opt,
         int l = shls[3];
         int nbas = opt->nbas;
         double qijkl = opt->q_cond[i*nbas+j] * opt->q_cond[k*nbas+l];
-        if (n_dm <= 2) {
-                int nbas2 = nbas * nbas;
-                double *pdmscond = opt->dm_cond + nbas2;
-// note in _vhf.rdirect_mapdm, J and K share the same DM
-                dms_cond[0] = pdmscond; // for vj
-                dms_cond[1] = pdmscond; // for vk
-        } else {
-                int idm;
-                for (idm = 0; idm < n_dm; idm++) {
-                        dms_cond[idm] = opt->dm_cond;
-                }
+        int idm;
+        for (idm = 0; idm < n_dm; idm++) {
+                dms_cond[idm] = opt->dm_cond;
         }
         *dm_atleast = opt->direct_scf_cutoff / qijkl;
         return 1;
@@ -122,32 +109,12 @@ int CVHFrkbssll_prescreen(int *shls, CVHFOpt *opt,
             || (dmsl[i*n+l] > dmin));
 }
 
-// be careful with the order in dms_cond, the current order (dmll, dmss, dmsl)
-// is consistent to the function _call_veff_ssll in dhf.py
+// No in-tree callers. DHF uses the default CVHFr_vknoscreen.
 int CVHFrkbssll_vkscreen(int *shls, CVHFOpt *opt,
                          double **dms_cond, int n_dm, double *dm_atleast,
                          int *atm, int *bas, double *env)
 {
-        int i = shls[0];
-        int j = shls[1];
-        int k = shls[2];
-        int l = shls[3];
-        int nbas = opt->nbas;
-        int nbas2 = nbas * nbas;
-        int idm;
-        double qijkl = opt->q_cond[nbas2*SS+i*nbas+j] * opt->q_cond[k*nbas+l];
-        double *dm_cond = opt->dm_cond;
-        int nset = (n_dm+2) / 3;
-        double *dmscondll = dm_cond + (1+nset)*nbas2*LL + nbas2;
-        double *dmscondss = dm_cond + (1+nset)*nbas2*SS + nbas2;
-        double *dmscondsl = dm_cond + (1+nset)*nbas2*SL + nbas2;
-        for (idm = 0; idm < nset; idm++) {
-                dms_cond[nset*0+idm] = dmscondll + idm*nbas2;
-                dms_cond[nset*1+idm] = dmscondss + idm*nbas2;
-                dms_cond[nset*2+idm] = dmscondsl + idm*nbas2;
-        }
-        *dm_atleast = opt->direct_scf_cutoff / qijkl;
-        return 1;
+        return CVHFr_vknoscreen(shls, opt, dms_cond, n_dm, dm_atleast, atm, bas, env);
 }
 
 
@@ -194,15 +161,15 @@ int CVHFrkb_gaunt_lssl_prescreen(int *shls, CVHFOpt *opt,
         assert(j < n);
         assert(k < n);
         assert(l < n);
-        double *dmll = opt->dm_cond + n*n*GAUNT_LL;
-        double *dmss = opt->dm_cond + n*n*GAUNT_SS;
-        double *dmls = opt->dm_cond + n*n*GAUNT_LS;
+        // The batch includes both exchange blocks and one or both J blocks.
+        double *dm_cond = opt->dm_cond;
         double qijkl = opt->q_cond[i*n+j] * opt->q_cond[k*n+l];
         double dmin = opt->direct_scf_cutoff / qijkl;
         return qijkl > opt->direct_scf_cutoff
-            &&((dmll[j*n+k] > dmin) // dmss_ji
-            || (dmss[l*n+i] > dmin) // dmll_lk
-            || (dmls[l*n+k] > dmin)); // dmls_lk
+            &&((dm_cond[j*n+k] > dmin)
+            || (dm_cond[l*n+i] > dmin)
+            || (dm_cond[l*n+k] > dmin)
+            || (dm_cond[j*n+i] > dmin));
 }
 
 
@@ -357,9 +324,8 @@ void CVHFrkbssll_direct_scf(CVHFOpt *opt, int (*intor)(), CINTOpt *cintopt,
 void CVHFrkb_dm_cond(double *dmcond, double complex *dm, int nset, int *ao_loc,
                      int *atm, int natm, int *bas, int nbas, double *env)
 {
-        double *dmscond = dmcond + nbas * nbas;
         size_t nao = ao_loc[nbas];
-        double dmax, dmaxi, tmp;
+        double dmax, tmp;
         int i, j, ish, jsh;
         int iset;
         double complex *pdm;
@@ -368,130 +334,75 @@ void CVHFrkb_dm_cond(double *dmcond, double complex *dm, int nset, int *ao_loc,
         for (jsh = 0; jsh <= ish; jsh++) {
                 dmax = 0;
                 for (iset = 0; iset < nset; iset++) {
-                        dmaxi = 0;
                         pdm = dm + nao*nao*iset;
                         for (i = ao_loc[ish]; i < ao_loc[ish+1]; i++) {
                         for (j = ao_loc[jsh]; j < ao_loc[jsh+1]; j++) {
                                 tmp = cabs(pdm[i*nao+j]) + cabs(pdm[j*nao+i]);
-                                dmaxi = MAX(dmaxi, tmp);
+                                dmax = MAX(dmax, tmp);
                         } }
-                        dmscond[iset*nbas*nbas+ish*nbas+jsh] = .5 * dmaxi;
-                        dmscond[iset*nbas*nbas+jsh*nbas+ish] = .5 * dmaxi;
-                        dmax = MAX(dmax, dmaxi);
                 }
                 dmcond[ish*nbas+jsh] = .5 * dmax;
                 dmcond[jsh*nbas+ish] = .5 * dmax;
         } }
 }
 
-//  dm_cond ~ 1+nset, dm_cond + dms_cond
+// Legacy VHFOpt callback. Only test_rdirect_bindm selects it in Python.
+// CVHFrkbssss_direct_scf_dm also calls it directly.
 void CVHFrkbllll_direct_scf_dm(CVHFOpt *opt, double complex *dm, int nset,
                                int *ao_loc, int *atm, int natm,
                                int *bas, int nbas, double *env)
 {
-        if (opt->dm_cond != NULL) { // NOT reuse opt->dm_cond because nset may be diff in different call
-                free(opt->dm_cond);
-        }
-        opt->dm_cond = (double *)malloc(sizeof(double)*nbas*nbas*(1+nset));
-        NPdset0(opt->dm_cond, ((size_t)nbas)*nbas*(1+nset));
-        // dmcond followed by dmscond which are max matrix element for each dm
+        free(opt->dm_cond);
+        opt->dm_cond = (double *)malloc(sizeof(double)*nbas*nbas);
         CVHFrkb_dm_cond(opt->dm_cond, dm, nset, ao_loc, atm, natm, bas, nbas, env);
 }
 
+// Legacy VHFOpt callback with no in-tree callers. DHF uses CVHFrkb_dm_cond.
 void CVHFrkbssss_direct_scf_dm(CVHFOpt *opt, double complex *dm, int nset,
                                int *ao_loc, int *atm, int natm,
                                int *bas, int nbas, double *env)
 {
-        if (opt->dm_cond != NULL) {
-                free(opt->dm_cond);
-        }
-        opt->dm_cond = (double *)malloc(sizeof(double)*nbas*nbas*(1+nset));
-        NPdset0(opt->dm_cond, ((size_t)nbas)*nbas*(1+nset));
-        CVHFrkb_dm_cond(opt->dm_cond, dm, nset, ao_loc, atm, natm, bas, nbas, env);
+        CVHFrkbllll_direct_scf_dm(opt, dm, nset, ao_loc, atm, natm, bas, nbas, env);
 }
 
-// the current order of dmscond (dmll, dmss, dmsl) is consistent to the
-// function _call_veff_ssll in dhf.py
-void CVHFrkbssll_dm_cond(double *dm_cond, double complex *dm, int nset, int *ao_loc,
+void CVHFrkbssll_dm_cond(double *dm_cond, double complex *dm, int n_dm, int *ao_loc,
                          int *atm, int natm, int *bas, int nbas, double *env)
 {
-        nset = nset / 4;
-        int n2c = CINTtot_cgto_spinor(bas, nbas);
-        size_t nbas2 = nbas * nbas;
-        double *dmcondll = dm_cond + (1+nset)*nbas2*LL;
-        double *dmcondss = dm_cond + (1+nset)*nbas2*SS;
-        double *dmcondsl = dm_cond + (1+nset)*nbas2*SL;
-        double *dmcondls = dm_cond + (1+nset)*nbas2*LS;
-        double *dmscondls = dmcondls + nbas2;
-        double *dmscondsl = dmcondsl + nbas2;
-        double complex *dmll = dm + n2c*n2c*LL*nset;
-        double complex *dmss = dm + n2c*n2c*SS*nset;
-        double complex *dmsl = dm + n2c*n2c*SL*nset;
-        double complex *dmls = dm + n2c*n2c*LS*nset;
-
-        CVHFrkb_dm_cond(dmcondll, dmll, nset, ao_loc, atm, natm, bas, nbas, env);
-        CVHFrkb_dm_cond(dmcondss, dmss, nset, ao_loc, atm, natm, bas, nbas, env);
-        CVHFrkb_dm_cond(dmcondsl, dmsl, nset, ao_loc, atm, natm, bas, nbas, env);
-        CVHFrkb_dm_cond(dmcondls, dmls, nset, ao_loc, atm, natm, bas, nbas, env);
-
-        // aggregate dmcondls to dmcondsl
-        int i, j, n;
-        for (i = 0; i < nbas; i++) {
-        for (j = 0; j < nbas; j++) {
-                dmcondsl[i*nbas+j] = MAX(dmcondsl[i*nbas+j], dmcondls[j*nbas+i]);
-        } }
-        for (n = 0; n < nset; n++) {
-                for (i = 0; i < nbas; i++) {
-                for (j = 0; j < nbas; j++) {
-                        dmscondsl[i*nbas+j] = MAX(dmscondsl[i*nbas+j], dmscondls[j*nbas+i]);
-                } }
-                dmscondsl += nbas2;
-                dmscondls += nbas2;
-        }
+        // _call_veff_ssll supplies LL, SS, SL, LS in consecutive batches.
+        // The symmetric shell-pair bounds for SL and LS share one table.
+        int nset = n_dm / 4;
+        size_t nao = ao_loc[nbas];
+        size_t stride = nao * nao * nset;
+        size_t nbas2 = (size_t)nbas * nbas;
+        CVHFrkb_dm_cond(dm_cond + LL*nbas2, dm + LL*stride, nset,
+                        ao_loc, atm, natm, bas, nbas, env);
+        CVHFrkb_dm_cond(dm_cond + SS*nbas2, dm + SS*stride, nset,
+                        ao_loc, atm, natm, bas, nbas, env);
+        CVHFrkb_dm_cond(dm_cond + SL*nbas2, dm + SL*stride, 2*nset,
+                        ao_loc, atm, natm, bas, nbas, env);
 }
 
-// the current order of dmscond (dmls, dmll, dmss) is consistent to the
-// second contraction in function _call_veff_gaunt_breit in dhf.py
+// No in-tree callers. DHF uses CVHFrkb_dm_cond for Gaunt and Breit.
 void CVHFrkb_gaunt_lssl_dm_cond(double *dm_cond, double complex *dm, int nset, int *ao_loc,
                          int *atm, int natm, int *bas, int nbas, double *env)
 {
-        nset = nset / 3;
-        int n2c = CINTtot_cgto_spinor(bas, nbas);
-        size_t nbas2 = nbas * nbas;
-        double *dmcondll = dm_cond + (1+nset)*nbas2*GAUNT_LL;
-        double *dmcondss = dm_cond + (1+nset)*nbas2*GAUNT_SS;
-        double *dmcondls = dm_cond + (1+nset)*nbas2*GAUNT_LS;
-        double complex *dmll = dm + n2c*n2c*GAUNT_LL*nset;
-        double complex *dmss = dm + n2c*n2c*GAUNT_SS*nset;
-        double complex *dmls = dm + n2c*n2c*GAUNT_LS*nset;
-
-        CVHFrkb_dm_cond(dmcondll, dmll, nset, ao_loc, atm, natm, bas, nbas, env);
-        CVHFrkb_dm_cond(dmcondss, dmss, nset, ao_loc, atm, natm, bas, nbas, env);
-        CVHFrkb_dm_cond(dmcondls, dmls, nset, ao_loc, atm, natm, bas, nbas, env);
+        CVHFrkb_dm_cond(dm_cond, dm, nset, ao_loc, atm, natm, bas, nbas, env);
 }
 
-// the current order of dmscond (dmll, dmss, dmsl) is consistent to the
-// function _call_veff_ssll in dhf.py
-void CVHFrkbssll_direct_scf_dm(CVHFOpt *opt, double complex *dm, int nset,
+// Legacy VHFOpt callback with no in-tree callers. DHF uses CVHFrkbssll_dm_cond.
+void CVHFrkbssll_direct_scf_dm(CVHFOpt *opt, double complex *dm, int n_dm,
                                int *ao_loc, int *atm, int natm,
                                int *bas, int nbas, double *env)
 {
         if (opt->dm_cond != NULL) {
                 free(opt->dm_cond);
         }
-        if (nset < 4) {
+        if (n_dm < 4) {
                 fprintf(stderr, "4 sets of DMs (dmll,dmss,dmsl,dmls) are "
                         "required to set rkb prescreening\n");
                 exit(1);
         }
-        nset = nset / 4;
-        size_t nbas2 = (size_t)nbas * nbas;
-        opt->dm_cond = (double *)malloc(sizeof(double)*nbas2*4*(1+nset));
-        // CVHFrkbssll_dm_cond only writes the LL/SS/SL diagonal blocks for
-        // jsh<=ish; the strict upper triangle of the master slots would
-        // otherwise be read uninitialised by CVHFrkbssll_prescreen. Match
-        // the NPdset0() that the sibling CVHFrkbllll_direct_scf_dm uses.
-        NPdset0(opt->dm_cond, nbas2*4*(1+nset));
-        CVHFrkbssll_dm_cond(opt->dm_cond, dm, nset, ao_loc,
+        opt->dm_cond = (double *)malloc(sizeof(double)*3*nbas*nbas);
+        CVHFrkbssll_dm_cond(opt->dm_cond, dm, n_dm, ao_loc,
                             atm, natm, bas, nbas, env);
 }

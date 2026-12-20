@@ -643,14 +643,11 @@ employing the updated GWH rule from doi:10.1021/ja00480a005.''')
 
     def init_direct_scf(self, mol=None):
         if mol is None: mol = self.mol
-        def set_vkscreen(opt, name):
-            opt._this.r_vkscreen = _vhf._fpointer(name)
 
         cpu0 = (logger.process_clock(), logger.perf_counter())
         opt_llll = _VHFOpt(mol, 'int2e_spinor', 'CVHFrkbllll_prescreen',
                            'CVHFrkb_q_cond', 'CVHFrkb_dm_cond',
                            direct_scf_tol=self.direct_scf_tol)
-        set_vkscreen(opt_llll, 'CVHFrkbllll_vkscreen')
 
         c1 = .5 / lib.param.LIGHT_SPEED
         opt_ssss = _VHFOpt(mol, 'int2e_spsp1spsp2_spinor',
@@ -659,14 +656,12 @@ employing the updated GWH rule from doi:10.1021/ja00480a005.''')
                            direct_scf_tol=self.direct_scf_tol/c1**4)
         opt_ssss.direct_scf_tol = self.direct_scf_tol
         opt_ssss.q_cond *= c1**2
-        set_vkscreen(opt_ssss, 'CVHFrkbllll_vkscreen')
 
         opt_ssll = _VHFOpt(mol, 'int2e_spsp1_spinor',
                            'CVHFrkbssll_prescreen',
                            dmcondname='CVHFrkbssll_dm_cond',
                            direct_scf_tol=self.direct_scf_tol)
         opt_ssll.q_cond = numpy.array([opt_llll.q_cond, opt_ssss.q_cond])
-        set_vkscreen(opt_ssll, 'CVHFrkbssll_vkscreen')
         logger.timer(self, 'init_direct_scf_coulomb', *cpu0)
 
         opt_gaunt_lsls = None
@@ -1202,7 +1197,13 @@ class _VHFOpt(_vhf._VHFOpt):
         else:
             fdmcond = getattr(_vhf.libcvhf, self._dmcondname)
         nbas = mol.nbas
-        dm_cond = numpy.empty((n_dm*2, nbas, nbas))
+        if fdmcond is _vhf.libcvhf.CVHFrkb_dm_cond:
+            dm_cond = numpy.empty((nbas, nbas))
+        elif fdmcond is _vhf.libcvhf.CVHFrkbssll_dm_cond:
+            dm_cond = numpy.empty((3, nbas, nbas))  # LL, SS, combined SL/LS
+        else:
+            # Preserve the buffer size for custom callbacks.
+            dm_cond = numpy.empty((n_dm*2, nbas, nbas))
         fdmcond(dm_cond.ctypes, dm.ctypes, ctypes.c_int(n_dm),
                 ao_loc.ctypes, mol._atm.ctypes, ctypes.c_int(mol.natm),
                 mol._bas.ctypes, ctypes.c_int(nbas), mol._env.ctypes)

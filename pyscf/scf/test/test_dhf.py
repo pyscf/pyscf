@@ -215,6 +215,22 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(abs(vj0 - vj).max(), 0, 12)
         self.assertAlmostEqual(abs(vk0 - vk).max(), 0, 12)
 
+    def test_get_jk_batch_screening(self):
+        mol = gto.M(atom='H 0 0 0; H 0 0 1', basis='sto3g', verbose=0)
+        mf = mol.DHF()
+        n2c = mol.nao_2c()
+        n4c = n2c * 2
+        dm = numpy.zeros((3,n4c,n4c), dtype=numpy.complex128)
+        dm[0,n2c,2] = 1j
+        dm[1,n2c,n2c] = 1
+        dm[2,0,n2c+2] = 1
+
+        vj, vk = mf.get_jk(dm=dm, hermi=0)
+        mf.screening = False
+        vj0, vk0 = mf.get_jk(dm=dm, hermi=0)
+        self.assertAlmostEqual(abs(vj0 - vj).max(), 0, 12)
+        self.assertAlmostEqual(abs(vk0 - vk).max(), 0, 12)
+
     def test_get_jk_with_gaunt_breit_high_cost(self):
         n2c = h4.nao_2c()
         n4c = n2c * 2
