@@ -22,16 +22,11 @@
 #include <complex.h>
 #include <assert.h>
 #include "cint.h"
+#include "cint_funcs.h"
 #include "cvhf.h"
 #include "optimizer.h"
 #include "np_helper/np_helper.h"
 #include "gto/gto.h"
-
-int int2e_sph();
-int int2e_cart();
-int int2e_ipvip1_cart();
-int int2e_spsp1spsp2_cart();
-int int2e_spsp1spsp2_sph();
 
 /*
  * Gradients screening for grad/rhf.py
