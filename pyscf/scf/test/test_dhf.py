@@ -81,6 +81,13 @@ class KnownValues(unittest.TestCase):
         s = mf.get_ovlp()
         self.assertAlmostEqual(numpy.linalg.norm(s), 6.9961451281502809, 9)
 
+    def test_rkb_linear_dependency(self):
+        basis = gto.basis.load('def2-svp', 'Be')
+        be = gto.M(atom='Be', basis=basis + [basis[0]], verbose=0)
+        mf = scf.dhf.DHF(be)
+        self.assertAlmostEqual(mf.kernel(), -14.55655214655, 8)
+        self.assertTrue(mf.converged)
+
     def test_1e(self):
         mf = scf.dhf.HF1e(mol)
         self.assertAlmostEqual(mf.scf(), -23.888778707255078, 7)

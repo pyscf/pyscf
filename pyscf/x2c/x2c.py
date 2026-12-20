@@ -21,6 +21,7 @@ from functools import reduce
 import numpy
 import scipy.linalg
 from pyscf import lib
+from pyscf import spinor
 from pyscf.gto import mole
 from pyscf.lib import logger
 from pyscf.scf import hf, ghf, dhf
@@ -612,8 +613,28 @@ class UHF(SCF):
 X2C_UHF = UHF
 
 class RHF(SCF):
-    check_linear_dependency = dhf.RDHF.check_linear_dependency
     _eigh = dhf.RDHF._eigh
+
+    def check_linear_dependency(self, s, verbose=None):
+        log = logger.new_logger(self, verbose)
+        # iop=0: the columns of x form a Kramers basis, as _eigh requires
+        e, v = spinor.kramers.eigh(self.mol, s)
+        if log is not None:
+            abs_e = abs(e)
+            emax = abs_e.max()
+            emin = abs_e.min()
+            c = emax / emin
+            log.debug('cond(S) = %s', c)
+            if c > 1e10:
+                log.warn('Singularity detected in the overlap matrix. '
+                         'SCF may be inaccurate and difficult to converge.')
+
+        if hf.remove_overlap_zero_eigenvalue:
+            mask = e > hf.overlap_zero_eigenvalue_threshold
+            x = v[:,mask] / numpy.sqrt(e[mask])
+        else:
+            x = v / numpy.sqrt(e)
+        return x
 
     def to_ks(self, xc='HF'):
         '''Convert the input mean-field object to an X2C-KS object.
