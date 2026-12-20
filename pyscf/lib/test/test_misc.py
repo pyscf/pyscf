@@ -149,6 +149,52 @@ class KnownValues(unittest.TestCase):
                     self.assertNotEqual(f.driver, 'core')
                     numpy.testing.assert_array_equal(f['values'], numpy.arange(5))
 
+    def test_check_blas_threading_warns_for_multithreaded_blas(self):
+        import warnings
+
+        def make_lib(**funcs):
+            lib = SimpleNamespace()
+            for name, value in funcs.items():
+                func = lambda v=value: v
+                setattr(lib, name, func)
+            return lib
+
+        # Single-threaded OpenMP, single-threaded OpenBLAS, or OpenMP
+        # OpenBLAS should not warn.
+        for funcs in (
+            {'get_omp_threads': 1, 'openblas_get_parallel': 1,
+             'openblas_get_num_threads': 4},
+            {'get_omp_threads': 4, 'openblas_get_parallel': 1,
+             'openblas_get_num_threads': 1},
+            {'get_omp_threads': 4, 'openblas_get_parallel': 2,
+             'openblas_get_num_threads': 4},
+            {'get_omp_threads': 4, 'openblas_get_parallel': 0,
+             'openblas_get_num_threads': 1},
+            {'get_omp_threads': 4, 'mkl_get_max_threads': 1},
+        ):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                misc.check_blas_threading(make_lib(**funcs))
+            self.assertEqual(len(caught), 0, funcs)
+
+        # Multi-threaded pthreads OpenBLAS or MKL should warn. Libs without a
+        # queryable BLAS should not raise.
+        for funcs in (
+            {'get_omp_threads': 4, 'openblas_get_parallel': 1,
+             'openblas_get_num_threads': 4},
+            {'get_omp_threads': 4, 'mkl_get_max_threads': 4},
+        ):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                misc.check_blas_threading(make_lib(**funcs))
+            self.assertEqual(len(caught), 1, funcs)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            misc.check_blas_threading(make_lib(get_omp_threads=4))
+            misc.check_blas_threading(make_lib())
+        self.assertEqual(len(caught), 0)
+
     def test_openblas_thread_timeout_default(self):
         # OPENBLAS_THREAD_TIMEOUT must be set before numpy loads its OpenBLAS
         # so that pip wheels do not oversubscribe the CPU (issue #3011).

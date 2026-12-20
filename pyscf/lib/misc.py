@@ -45,40 +45,46 @@ try:
 except ImportError:
     ThreadPoolExecutor = None
 
-if sys.platform.startswith('linux'):
-    # Avoid too many threads being created in OMP loops.
-    # See issue https://github.com/pyscf/pyscf/issues/317
+def _call_int(lib, name):
     try:
-        from elftools.elf.elffile import ELFFile
-    except ImportError:
-        pass
-    else:
-        def _ldd(so_file):
-            libs = []
-            with open(so_file, 'rb') as f:
-                elf = ELFFile(f)
-                for seg in elf.iter_segments():
-                    if seg.header.p_type != 'PT_DYNAMIC':
-                        continue
-                    for t in seg.iter_tags():
-                        if t.entry.d_tag == 'DT_NEEDED':
-                            libs.append(t.needed)
-                    break
-            return libs
+        func = getattr(lib, name)
+    except AttributeError:
+        return None
+    func.restype = ctypes.c_int
+    return func()
 
-        so_file = os.path.abspath(os.path.join(__file__, '..', 'libnp_helper.so'))
-        for p in _ldd(so_file):
-            if 'mkl' in p and 'thread' in p:
-                warnings.warn(f'PySCF C exteions are incompatible with {p}. '
-                              'MKL_NUM_THREADS is set to 1')
-                os.environ['MKL_NUM_THREADS'] = '1'
-                break
-            elif 'openblasp' in p or 'openblaso' in p:
-                warnings.warn(f'PySCF C exteions are incompatible with {p}. '
-                              'OPENBLAS_NUM_THREADS is set to 1')
-                os.environ['OPENBLAS_NUM_THREADS'] = '1'
-                break
-        del p, so_file, _ldd
+def check_blas_threading(lib):
+    '''Warn when PySCF is linked to a multi-threaded BLAS library.
+
+    Multi-threaded BLAS calls inside OpenMP parallel regions oversubscribe the
+    CPU. The thread count of an already-loaded BLAS library cannot be changed
+    through environment variables, so only warn here. See
+    https://github.com/pyscf/pyscf/issues/317 and the "Threading and BLAS
+    settings" page of the documentation.
+    '''
+    omp_threads = _call_int(lib, 'get_omp_threads')
+    if omp_threads is None or omp_threads <= 1:
+        return
+
+    parallel = _call_int(lib, 'openblas_get_parallel')
+    if parallel == 1:  # pthreads OpenBLAS
+        nthreads = _call_int(lib, 'openblas_get_num_threads')
+        if nthreads is None:
+            nthreads = _call_int(lib, 'openblas_get_num_threads64_')
+        if nthreads is None or nthreads > 1:
+            warnings.warn(
+                'PySCF is linked to a multi-threaded (pthreads) OpenBLAS. Its '
+                'thread count is not controlled by lib.num_threads and BLAS '
+                'calls inside OpenMP loops may oversubscribe the CPU. See '
+                'https://pyscf.org/user/threading.html')
+        return
+
+    mkl_threads = _call_int(lib, 'mkl_get_max_threads')
+    if mkl_threads is not None and mkl_threads > 1:
+        warnings.warn(
+            'PySCF is linked to a multi-threaded MKL. BLAS calls inside '
+            'OpenMP loops may oversubscribe the CPU. See '
+            'https://pyscf.org/user/threading.html')
 
 from pyscf.lib import parameters as param
 from pyscf import __config__

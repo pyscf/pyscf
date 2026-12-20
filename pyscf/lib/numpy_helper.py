@@ -51,6 +51,7 @@ else:
     raise ValueError(f"Unknown einsum backend: {EINSUM_BACKEND}")
 
 _np_helper = misc.load_library('libnp_helper')
+misc.check_blas_threading(_np_helper)
 
 BLOCK_DIM = 192
 PLAIN = 0
