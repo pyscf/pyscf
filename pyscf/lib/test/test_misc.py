@@ -195,6 +195,60 @@ class KnownValues(unittest.TestCase):
             misc.check_blas_threading(make_lib())
         self.assertEqual(len(caught), 0)
 
+    def test_check_mkl_threading_layer(self):
+        import warnings
+
+        def make_lib(**funcs):
+            lib = SimpleNamespace()
+            for name, value in funcs.items():
+                func = lambda v=value: v
+                setattr(lib, name, func)
+            return lib
+
+        def check(provider, runtime, **funcs):
+            lib = make_lib(get_omp_threads=4,
+                           mkl_serv_set_num_threads=lambda: None, **funcs)
+            with mock.patch.object(misc, '_symbol_provider',
+                                   return_value=provider) as sp, \
+                 mock.patch.object(misc, '_omp_runtime', return_value=runtime), \
+                 warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                misc.check_blas_threading(lib)
+            return [str(w.message) for w in caught], sp
+
+        # Sequential MKL layer reports one thread and does not warn, even though
+        # mkl_get_max_threads (from the interface library) reflects OMP_NUM_THREADS.
+        msgs, _ = check('/x/libmkl_sequential.so.2', 'gnu',
+                        mkl_serv_get_max_threads=1, mkl_get_max_threads=4)
+        self.assertEqual(msgs, [])
+
+        # Threaded MKL with a compatible OpenMP runtime warns once.
+        msgs, _ = check('/x/libmkl_gnu_thread.so.2', 'gnu',
+                        mkl_serv_get_max_threads=4)
+        self.assertEqual(len(msgs), 1)
+        self.assertIn('multi-threaded MKL', msgs[0])
+
+        msgs, _ = check('/x/libmkl_gnu_thread.so.2', 'llvm',
+                        mkl_serv_get_max_threads=4)
+        self.assertEqual(len(msgs), 1)
+        self.assertIn('multi-threaded MKL', msgs[0])
+
+        msgs, _ = check('/x/libmkl_intel_thread.so.2', 'llvm',
+                        mkl_serv_get_max_threads=4)
+        self.assertEqual(len(msgs), 1)
+        self.assertIn('multi-threaded MKL', msgs[0])
+
+        # Incompatible OpenMP runtime identifies the MKL layer in the warning.
+        msgs, _ = check('/x/libmkl_intel_thread.so.2', 'gnu',
+                        mkl_serv_get_max_threads=4)
+        self.assertEqual(len(msgs), 1)
+        self.assertIn('intel_thread', msgs[0])
+        self.assertIn('incompatible OpenMP runtime', msgs[0])
+
+        msgs, _ = check('/x/libmkl_gnu_thread.so.2', 'gnu',
+                        mkl_serv_get_max_threads=1)
+        self.assertEqual(msgs, [])
+
     def test_openblas_thread_timeout_default(self):
         # OPENBLAS_THREAD_TIMEOUT must be set before numpy loads its OpenBLAS
         # so that pip wheels do not oversubscribe the CPU (issue #3011).

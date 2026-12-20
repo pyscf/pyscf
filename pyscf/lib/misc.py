@@ -53,6 +53,89 @@ def _call_int(lib, name):
     func.restype = ctypes.c_int
     return func()
 
+def _symbol_provider(lib, name):
+    '''Return the path of the shared library that provides a symbol. POSIX only.'''
+    if sys.platform == 'win32':
+        return None
+    try:
+        func = getattr(lib, name)
+        class _DlInfo(ctypes.Structure):
+            _fields_ = [('dli_fname', ctypes.c_char_p),
+                        ('dli_fbase', ctypes.c_void_p),
+                        ('dli_sname', ctypes.c_char_p),
+                        ('dli_saddr', ctypes.c_void_p)]
+        libc = ctypes.CDLL(None)
+        libc.dladdr.argtypes = [ctypes.c_void_p, ctypes.POINTER(_DlInfo)]
+        libc.dladdr.restype = ctypes.c_int
+        info = _DlInfo()
+        if libc.dladdr(ctypes.cast(func, ctypes.c_void_p), ctypes.byref(info)):
+            return os.path.realpath(info.dli_fname.decode())
+    except Exception:
+        pass
+    return None
+
+def _omp_runtime(omp_provider):
+    '''Classify the OpenMP runtime at omp_provider as 'gnu' or 'llvm'.'''
+    try:
+        omp_lib = ctypes.CDLL(omp_provider)
+    except OSError:
+        return None
+    # libomp (LLVM) also exports the GNU GOMP_* compatibility symbols
+    if hasattr(omp_lib, '__kmpc_fork_call'):
+        return 'llvm'
+    if hasattr(omp_lib, 'GOMP_parallel'):
+        return 'gnu'
+    return None
+
+def _check_mkl_threading(lib):
+    # Identify the linked MKL threading layer from the library providing the
+    # layer-specific service function.
+    provider = None
+    for name in ('mkl_serv_set_num_threads', 'mkl_serv_get_max_threads'):
+        provider = _symbol_provider(lib, name)
+        if provider is not None:
+            break
+    layer = None
+    if provider is not None:
+        base = os.path.basename(provider)
+        for name in ('sequential', 'gnu_thread', 'intel_thread', 'tbb_thread'):
+            if f'mkl_{name}' in base:
+                layer = name
+                break
+    if layer == 'sequential':
+        return
+
+    # mkl_serv_get_max_threads reports the thread count of the linked MKL
+    # layer; mkl_get_max_threads (from the interface library) can reflect
+    # OMP_NUM_THREADS even for the sequential layer.
+    mkl_threads = _call_int(lib, 'mkl_serv_get_max_threads')
+    if mkl_threads is None:
+        mkl_threads = _call_int(lib, 'mkl_get_max_threads')
+    if mkl_threads is None or mkl_threads <= 1:
+        return
+
+    if layer in ('gnu_thread', 'intel_thread'):
+        omp_provider = _symbol_provider(lib, 'omp_get_max_threads')
+        runtime = _omp_runtime(omp_provider) if omp_provider else None
+        compatible = {
+            'gnu_thread': ('gnu', 'llvm'),
+            'intel_thread': ('llvm',),
+        }[layer]
+        if runtime is not None and runtime not in compatible:
+            warnings.warn(
+                f'PySCF is linked to MKL threading layer {layer} with an '
+                f'incompatible OpenMP runtime ({os.path.basename(omp_provider)}). '
+                'MKL may not detect OpenMP parallel regions and can '
+                'oversubscribe the CPU. Link PySCF and MKL with the same '
+                'OpenMP runtime or use the sequential MKL layer. See '
+                'https://pyscf.org/user/threading.html')
+            return
+
+    warnings.warn(
+        'PySCF is linked to a multi-threaded MKL. BLAS calls inside '
+        'OpenMP loops may oversubscribe the CPU. See '
+        'https://pyscf.org/user/threading.html')
+
 def check_blas_threading(lib):
     '''Warn when PySCF is linked to a multi-threaded BLAS library.
 
@@ -78,13 +161,10 @@ def check_blas_threading(lib):
                 'calls inside OpenMP loops may oversubscribe the CPU. See '
                 'https://pyscf.org/user/threading.html')
         return
+    if parallel is not None:
+        return
 
-    mkl_threads = _call_int(lib, 'mkl_get_max_threads')
-    if mkl_threads is not None and mkl_threads > 1:
-        warnings.warn(
-            'PySCF is linked to a multi-threaded MKL. BLAS calls inside '
-            'OpenMP loops may oversubscribe the CPU. See '
-            'https://pyscf.org/user/threading.html')
+    _check_mkl_threading(lib)
 
 from pyscf.lib import parameters as param
 from pyscf import __config__
