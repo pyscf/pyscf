@@ -128,13 +128,13 @@ def _check_mkl_threading(lib):
                 'MKL may not detect OpenMP parallel regions and can '
                 'oversubscribe the CPU. Link PySCF and MKL with the same '
                 'OpenMP runtime or use the sequential MKL layer. See '
-                'https://pyscf.org/user/threading.html')
+                'https://github.com/pyscf/pyscf/issues/317')
             return
 
     warnings.warn(
         'PySCF is linked to a multi-threaded MKL. BLAS calls inside '
         'OpenMP loops may oversubscribe the CPU. See '
-        'https://pyscf.org/user/threading.html')
+        'https://github.com/pyscf/pyscf/issues/317')
 
 def check_blas_threading(lib):
     '''Warn when PySCF is linked to a multi-threaded BLAS library.
@@ -142,8 +142,8 @@ def check_blas_threading(lib):
     Multi-threaded BLAS calls inside OpenMP parallel regions oversubscribe the
     CPU. The thread count of an already-loaded BLAS library cannot be changed
     through environment variables, so only warn here. See
-    https://github.com/pyscf/pyscf/issues/317 and the "Threading and BLAS
-    settings" page of the documentation.
+    https://github.com/pyscf/pyscf/issues/317 and
+    https://github.com/pyscf/pyscf/discussions/3011.
     '''
     omp_threads = _call_int(lib, 'get_omp_threads')
     if omp_threads is None or omp_threads <= 1:
@@ -159,7 +159,7 @@ def check_blas_threading(lib):
                 'PySCF is linked to a multi-threaded (pthreads) OpenBLAS. Its '
                 'thread count is not controlled by lib.num_threads and BLAS '
                 'calls inside OpenMP loops may oversubscribe the CPU. See '
-                'https://pyscf.org/user/threading.html')
+                'https://github.com/pyscf/pyscf/issues/317')
         return
     if parallel is not None:
         return
