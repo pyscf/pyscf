@@ -646,9 +646,11 @@ def _nlc_kernel(ni, xc_code):
     kernel = _nlc_kind(xc_code)
     if kernel is None:
         nlc_coefs = ni.nlc_coeff(xc_code)
-        # Libxc marks the functionals with the rVV10 kernel as VV10
+        # Libxc marks the functionals with the rVV10 kernel as VV10. XCFun has
+        # no list of them
         fn_facs = ni.libxc.parse_xc(xc_code)[1]
-        n_rvv10 = sum(xid in ni.libxc.RVV10_XC for xid, fac in fn_facs)
+        rvv10_xc = getattr(ni.libxc, 'RVV10_XC', ())
+        n_rvv10 = sum(xid in rvv10_xc for xid, fac in fn_facs)
         if n_rvv10 == 0:
             kernel = 'VV10'
         elif n_rvv10 == len(nlc_coefs):
