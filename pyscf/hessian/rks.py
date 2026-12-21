@@ -887,6 +887,62 @@ def contract_d2rhodAdB_d2gammadAdB(d3mu_dr3, d2mu_dr2, dmu_dr, mu, drho_dr, dm0,
 
     return d2e_rho_dAdB + 2 * d2e_gamma_dAdB
 
+def _nlc_kernel_variables(kernel, nlc_pars, rho_i, gamma_i):
+    ngrids = rho_i.shape[0]
+    kappa_prefactor = nlc_pars[0] * 1.5 * numpy.pi * (9 * numpy.pi)**(-1.0/6.0)
+    C_in_omega = nlc_pars[1]
+
+    omega_i = numpy.sqrt(C_in_omega * gamma_i**2 / rho_i**4 + (4.0/3.0*numpy.pi) * rho_i)
+    kappa_i = kappa_prefactor * rho_i**(1.0/6.0)
+
+    domega_drho_i         = numpy.empty(ngrids)
+    domega_dgamma_i       = numpy.empty(ngrids)
+    d2omega_drho2_i       = numpy.empty(ngrids)
+    d2omega_dgamma2_i     = numpy.empty(ngrids)
+    d2omega_drho_dgamma_i = numpy.empty(ngrids)
+    libdft.VXC_vv10nlc_hessian_eval_omega_derivative(
+        domega_drho_i.ctypes.data_as(ctypes.c_void_p),
+        domega_dgamma_i.ctypes.data_as(ctypes.c_void_p),
+        d2omega_drho2_i.ctypes.data_as(ctypes.c_void_p),
+        d2omega_dgamma2_i.ctypes.data_as(ctypes.c_void_p),
+        d2omega_drho_dgamma_i.ctypes.data_as(ctypes.c_void_p),
+        rho_i.ctypes.data_as(ctypes.c_void_p),
+        gamma_i.ctypes.data_as(ctypes.c_void_p),
+        ctypes.c_double(C_in_omega),
+        ctypes.c_int(ngrids)
+    )
+    dkappa_drho_i   = kappa_prefactor * (1.0/6.0) * rho_i**(-5.0/6.0)
+    d2kappa_drho2_i = kappa_prefactor * (-5.0/36.0) * rho_i**(-11.0/6.0)
+
+    if kernel == 'VV10':
+        return (rho_i, omega_i, kappa_i,
+                domega_drho_i, domega_dgamma_i, dkappa_drho_i,
+                d2omega_drho2_i, d2omega_dgamma2_i, d2omega_drho_dgamma_i, d2kappa_drho2_i,
+                None, None)
+
+    # q = omega / kappa and its derivatives with respect to rho and gamma
+    q_i = omega_i / kappa_i
+    dq_drho_i = domega_drho_i / kappa_i - omega_i * dkappa_drho_i / kappa_i**2
+    dq_dgamma_i = domega_dgamma_i / kappa_i
+    d2q_drho2_i = d2omega_drho2_i / kappa_i - 2 * domega_drho_i * dkappa_drho_i / kappa_i**2 \
+        - omega_i * d2kappa_drho2_i / kappa_i**2 + 2 * omega_i * dkappa_drho_i**2 / kappa_i**3
+    d2q_dgamma2_i = d2omega_dgamma2_i / kappa_i
+    d2q_drho_dgamma_i = d2omega_drho_dgamma_i / kappa_i - domega_dgamma_i * dkappa_drho_i / kappa_i**2
+
+    theta_i = rho_i * kappa_i**-1.5
+    dtheta_drho_i = 0.75 * theta_i / rho_i
+    d2theta_drho2_i = -0.1875 * theta_i / rho_i**2
+
+    # The derivatives of q with theta, in place of rho, as the independent variable
+    dq_dtheta_i = dq_drho_i / dtheta_drho_i
+    d2q_dtheta2_i = (d2q_drho2_i - dq_dtheta_i * d2theta_drho2_i) / dtheta_drho_i**2
+    d2q_dtheta_dgamma_i = d2q_drho_dgamma_i / dtheta_drho_i
+
+    return (theta_i, q_i, numpy.ones(ngrids),
+            dq_dtheta_i, dq_dgamma_i, numpy.zeros(ngrids),
+            d2q_dtheta2_i, d2q_dgamma2_i, d2q_dtheta_dgamma_i, numpy.zeros(ngrids),
+            dtheta_drho_i, d2theta_drho2_i)
+
 def _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
     """
         Equation notation follows:
@@ -909,13 +965,14 @@ def _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
         xc_code = mf.xc
     else:
         xc_code = mf.nlc
-    nlc_coefs = mf._numint.nlc_coeff(xc_code)
+    kernel, nlc_coefs = numint._nlc_kernel(mf._numint, xc_code)
+    if kernel not in ('VV10', 'RVV10'):
+        raise NotImplementedError(
+            f'Second derivatives of {kernel} nonlocal correlation')
     if len(nlc_coefs) != 1:
         raise NotImplementedError('Additive NLC')
     nlc_pars, fac = nlc_coefs[0]
 
-    kappa_prefactor = nlc_pars[0] * 1.5 * numpy.pi * (9 * numpy.pi)**(-1.0/6.0)
-    C_in_omega = nlc_pars[1]
     beta = 0.03125 * (3.0 / nlc_pars[0]**2)**0.75
 
     # ao = numint.eval_ao(mol, grids.coords, deriv = 3)
@@ -953,8 +1010,12 @@ def _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
     ngrids = grids_coords.shape[0]
 
     gamma_i = nabla_rho_i[0,:]**2 + nabla_rho_i[1,:]**2 + nabla_rho_i[2,:]**2
-    omega_i = numpy.sqrt(C_in_omega * gamma_i**2 / rho_i**4 + (4.0/3.0*numpy.pi) * rho_i)
-    kappa_i = kappa_prefactor * rho_i**(1.0/6.0)
+    # For rVV10, rho_i, omega_i and kappa_i are theta, q and 1 from here on,
+    # and the derivatives are taken with respect to theta in place of rho
+    (rho_i, omega_i, kappa_i, domega_drho_i, domega_dgamma_i, dkappa_drho_i,
+     d2omega_drho2_i, d2omega_dgamma2_i, d2omega_drho_dgamma_i, d2kappa_drho2_i,
+     dtheta_drho_i, d2theta_drho2_i) = _nlc_kernel_variables(
+         kernel, nlc_pars, rho_i, gamma_i)
 
     U_i = numpy.empty(ngrids)
     W_i = numpy.empty(ngrids)
@@ -978,26 +1039,11 @@ def _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
         ctypes.c_int(ngrids)
     )
 
-    domega_drho_i         = numpy.empty(ngrids)
-    domega_dgamma_i       = numpy.empty(ngrids)
-    d2omega_drho2_i       = numpy.empty(ngrids)
-    d2omega_dgamma2_i     = numpy.empty(ngrids)
-    d2omega_drho_dgamma_i = numpy.empty(ngrids)
-    libdft.VXC_vv10nlc_hessian_eval_omega_derivative(
-        domega_drho_i.ctypes.data_as(ctypes.c_void_p),
-        domega_dgamma_i.ctypes.data_as(ctypes.c_void_p),
-        d2omega_drho2_i.ctypes.data_as(ctypes.c_void_p),
-        d2omega_dgamma2_i.ctypes.data_as(ctypes.c_void_p),
-        d2omega_drho_dgamma_i.ctypes.data_as(ctypes.c_void_p),
-        rho_i.ctypes.data_as(ctypes.c_void_p),
-        gamma_i.ctypes.data_as(ctypes.c_void_p),
-        ctypes.c_double(C_in_omega),
-        ctypes.c_int(ngrids)
-    )
-    dkappa_drho_i   = kappa_prefactor * (1.0/6.0) * rho_i**(-5.0/6.0)
-    d2kappa_drho2_i = kappa_prefactor * (-5.0/36.0) * rho_i**(-11.0/6.0)
-
-    f_rho_i = beta + E_i + rho_i * (dkappa_drho_i * U_i + domega_drho_i * W_i)
+    if kernel == 'RVV10':
+        f_theta_i = E_i + rho_i * (dkappa_drho_i * U_i + domega_drho_i * W_i)
+        f_rho_i = beta + dtheta_drho_i * f_theta_i
+    else:
+        f_rho_i = beta + E_i + rho_i * (dkappa_drho_i * U_i + domega_drho_i * W_i)
     f_gamma_i = rho_i * domega_dgamma_i * W_i
     f_rho_i   =   f_rho_i * grids_weights
     f_gamma_i = f_gamma_i * grids_weights
@@ -1064,6 +1110,10 @@ def _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
 
     drho_dA   = numpy.ascontiguousarray(drho_dA)
     dgamma_dA = numpy.ascontiguousarray(dgamma_dA)
+    if kernel == 'RVV10':
+        dtheta_dA = drho_dA * dtheta_drho_i
+    else:
+        dtheta_dA = drho_dA
     f_rho_A_i   = numpy.empty([mol.natm, 3, ngrids], order = "C")
     f_gamma_A_i = numpy.empty([mol.natm, 3, ngrids], order = "C")
 
@@ -1087,11 +1137,16 @@ def _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
         d2omega_dgamma2_i.ctypes.data_as(ctypes.c_void_p),
         d2omega_drho_dgamma_i.ctypes.data_as(ctypes.c_void_p),
         d2kappa_drho2_i.ctypes.data_as(ctypes.c_void_p),
-        drho_dA.ctypes.data_as(ctypes.c_void_p),
+        dtheta_dA.ctypes.data_as(ctypes.c_void_p),
         dgamma_dA.ctypes.data_as(ctypes.c_void_p),
         ctypes.c_int(ngrids),
         ctypes.c_int(3 * mol.natm),
     )
+    dtheta_dA = None
+    if kernel == 'RVV10':
+        # d(dtheta/drho f_theta), from the response f_rho_A_i of f_theta
+        f_rho_A_i *= dtheta_drho_i
+        f_rho_A_i += drho_dA * (d2theta_drho2_i * f_theta_i)
 
     d2e += contract("Adg,BDg->ABdD",   drho_dA,   f_rho_A_i * grids_weights)
     d2e += contract("Adg,BDg->ABdD", dgamma_dA, f_gamma_A_i * grids_weights)
@@ -1309,13 +1364,14 @@ def _get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
         xc_code = mf.xc
     else:
         xc_code = mf.nlc
-    nlc_coefs = mf._numint.nlc_coeff(xc_code)
+    kernel, nlc_coefs = numint._nlc_kernel(mf._numint, xc_code)
+    if kernel not in ('VV10', 'RVV10'):
+        raise NotImplementedError(
+            f'Second derivatives of {kernel} nonlocal correlation')
     if len(nlc_coefs) != 1:
         raise NotImplementedError('Additive NLC')
     nlc_pars, fac = nlc_coefs[0]
 
-    kappa_prefactor = nlc_pars[0] * 1.5 * numpy.pi * (9 * numpy.pi)**(-1.0/6.0)
-    C_in_omega = nlc_pars[1]
     beta = 0.03125 * (3.0 / nlc_pars[0]**2)**0.75
 
     # ao = numint.eval_ao(mol, grids.coords, deriv = 2)
@@ -1353,8 +1409,12 @@ def _get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
     ngrids = grids_coords.shape[0]
 
     gamma_i = nabla_rho_i[0,:]**2 + nabla_rho_i[1,:]**2 + nabla_rho_i[2,:]**2
-    omega_i = numpy.sqrt(C_in_omega * gamma_i**2 / rho_i**4 + (4.0/3.0*numpy.pi) * rho_i)
-    kappa_i = kappa_prefactor * rho_i**(1.0/6.0)
+    # For rVV10, rho_i, omega_i and kappa_i are theta, q and 1 from here on,
+    # and the derivatives are taken with respect to theta in place of rho
+    (rho_i, omega_i, kappa_i, domega_drho_i, domega_dgamma_i, dkappa_drho_i,
+     d2omega_drho2_i, d2omega_dgamma2_i, d2omega_drho_dgamma_i, d2kappa_drho2_i,
+     dtheta_drho_i, d2theta_drho2_i) = _nlc_kernel_variables(
+         kernel, nlc_pars, rho_i, gamma_i)
 
     U_i = numpy.empty(ngrids)
     W_i = numpy.empty(ngrids)
@@ -1378,26 +1438,11 @@ def _get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
         ctypes.c_int(ngrids)
     )
 
-    domega_drho_i         = numpy.empty(ngrids)
-    domega_dgamma_i       = numpy.empty(ngrids)
-    d2omega_drho2_i       = numpy.empty(ngrids)
-    d2omega_dgamma2_i     = numpy.empty(ngrids)
-    d2omega_drho_dgamma_i = numpy.empty(ngrids)
-    libdft.VXC_vv10nlc_hessian_eval_omega_derivative(
-        domega_drho_i.ctypes.data_as(ctypes.c_void_p),
-        domega_dgamma_i.ctypes.data_as(ctypes.c_void_p),
-        d2omega_drho2_i.ctypes.data_as(ctypes.c_void_p),
-        d2omega_dgamma2_i.ctypes.data_as(ctypes.c_void_p),
-        d2omega_drho_dgamma_i.ctypes.data_as(ctypes.c_void_p),
-        rho_i.ctypes.data_as(ctypes.c_void_p),
-        gamma_i.ctypes.data_as(ctypes.c_void_p),
-        ctypes.c_double(C_in_omega),
-        ctypes.c_int(ngrids)
-    )
-    dkappa_drho_i   = kappa_prefactor * (1.0/6.0) * rho_i**(-5.0/6.0)
-    d2kappa_drho2_i = kappa_prefactor * (-5.0/36.0) * rho_i**(-11.0/6.0)
-
-    f_rho_i = beta + E_i + rho_i * (dkappa_drho_i * U_i + domega_drho_i * W_i)
+    if kernel == 'RVV10':
+        f_theta_i = E_i + rho_i * (dkappa_drho_i * U_i + domega_drho_i * W_i)
+        f_rho_i = beta + dtheta_drho_i * f_theta_i
+    else:
+        f_rho_i = beta + E_i + rho_i * (dkappa_drho_i * U_i + domega_drho_i * W_i)
     f_gamma_i = rho_i * domega_dgamma_i * W_i
 
     aoslices = mol.aoslice_by_atom()
@@ -1489,6 +1534,10 @@ def _get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
 
     drho_dA   = numpy.ascontiguousarray(drho_dA)
     dgamma_dA = numpy.ascontiguousarray(dgamma_dA)
+    if kernel == 'RVV10':
+        dtheta_dA = drho_dA * dtheta_drho_i
+    else:
+        dtheta_dA = drho_dA
     f_rho_A_i   = numpy.empty([natm, 3, ngrids], order = "C")
     f_gamma_A_i = numpy.empty([natm, 3, ngrids], order = "C")
 
@@ -1512,11 +1561,16 @@ def _get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
         d2omega_dgamma2_i.ctypes.data_as(ctypes.c_void_p),
         d2omega_drho_dgamma_i.ctypes.data_as(ctypes.c_void_p),
         d2kappa_drho2_i.ctypes.data_as(ctypes.c_void_p),
-        drho_dA.ctypes.data_as(ctypes.c_void_p),
+        dtheta_dA.ctypes.data_as(ctypes.c_void_p),
         dgamma_dA.ctypes.data_as(ctypes.c_void_p),
         ctypes.c_int(ngrids),
         ctypes.c_int(3 * natm),
     )
+    dtheta_dA = None
+    if kernel == 'RVV10':
+        # d(dtheta/drho f_theta), from the response f_rho_A_i of f_theta
+        f_rho_A_i *= dtheta_drho_i
+        f_rho_A_i += drho_dA * (d2theta_drho2_i * f_theta_i)
     drho_dA = None
     dgamma_dA = None
 
@@ -1769,6 +1823,8 @@ def _get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
 
         f_rho_grid_response_i = (E_Bw_i + E_Bgr_i) \
             + ((U_Bw_i + U_Bgr_i) * dkappa_drho_i + (W_Bw_i + W_Bgr_i) * domega_drho_i) * rho_i
+        if kernel == 'RVV10':
+            f_rho_grid_response_i *= dtheta_drho_i
         f_gamma_grid_response_i = (W_Bw_i + W_Bgr_i) * domega_dgamma_i * rho_i
         E_Bw_i = None
         U_Bw_i = None
@@ -1858,8 +1914,14 @@ def cache_nlc_kernel(mf, mol, grids, mo_coeff=None, mo_occ=None, dm0=None,
         quantities
     nlc_kernel : (U_i, W_i, A_i, B_i, C_i, domega_drho_i, domega_dgamma_i,
         dkappa_drho_i, d2omega_drho2_i, d2omega_dgamma2_i,
-        d2omega_drho_dgamma_i, d2kappa_drho2_i, f_gamma_i)
+        d2omega_drho_dgamma_i, d2kappa_drho2_i, f_gamma_i, dtheta_drho_i,
+        f_theta_d2theta_i)
         the precomputed response pair kernel
+
+    For rVV10, rho_i, omega_i and kappa_i are theta, q and 1, the derivatives
+    are taken with respect to theta in place of rho (_nlc_kernel_variables),
+    and the last two items of nlc_kernel transform the response to rho. They
+    are None for VV10.
     '''
     if mo_coeff is not None:
         assert mo_occ is not None
@@ -1892,13 +1954,14 @@ def cache_nlc_kernel(mf, mol, grids, mo_coeff=None, mo_occ=None, dm0=None,
         xc_code = mf.xc
     else:
         xc_code = mf.nlc
-    nlc_coefs = ni.nlc_coeff(xc_code)
+    kernel, nlc_coefs = numint._nlc_kernel(ni, xc_code)
+    if kernel not in ('VV10', 'RVV10'):
+        raise NotImplementedError(
+            f'Second derivatives of {kernel} nonlocal correlation')
     if len(nlc_coefs) != 1:
         raise NotImplementedError('Additive NLC')
     nlc_pars, fac = nlc_coefs[0]
 
-    kappa_prefactor = nlc_pars[0] * 1.5 * numpy.pi * (9 * numpy.pi)**(-1.0/6.0)
-    C_in_omega = nlc_pars[1]
 
     ngrids_full = grids.coords.shape[0]
     rho_drho = numpy.empty([4, ngrids_full])
@@ -1916,15 +1979,19 @@ def cache_nlc_kernel(mf, mol, grids, mo_coeff=None, mo_occ=None, dm0=None,
     ngrids = rho_i.shape[0]
 
     gamma_i = nabla_rho_i[0,:]**2 + nabla_rho_i[1,:]**2 + nabla_rho_i[2,:]**2
-    omega_i = numpy.sqrt(C_in_omega * gamma_i**2 / rho_i**4 + (4.0/3.0*numpy.pi) * rho_i)
-    kappa_i = kappa_prefactor * rho_i**(1.0/6.0)
+    # For rVV10, rho_i, omega_i and kappa_i are theta, q and 1 from here on,
+    # and the derivatives are taken with respect to theta in place of rho
+    (rho_i, omega_i, kappa_i, domega_drho_i, domega_dgamma_i, dkappa_drho_i,
+     d2omega_drho2_i, d2omega_dgamma2_i, d2omega_drho_dgamma_i, d2kappa_drho2_i,
+     dtheta_drho_i, d2theta_drho2_i) = _nlc_kernel_variables(
+         kernel, nlc_pars, rho_i, gamma_i)
 
     U_i = numpy.empty(ngrids)
     W_i = numpy.empty(ngrids)
     A_i = numpy.empty(ngrids)
     B_i = numpy.empty(ngrids)
     C_i = numpy.empty(ngrids)
-    E_i = numpy.empty(ngrids) # Not used
+    E_i = numpy.empty(ngrids)
 
     libdft.VXC_vv10nlc_hessian_eval_UWABCE(
         U_i.ctypes.data_as(ctypes.c_void_p),
@@ -1940,34 +2007,19 @@ def cache_nlc_kernel(mf, mol, grids, mo_coeff=None, mo_occ=None, dm0=None,
         kappa_i.ctypes.data_as(ctypes.c_void_p),
         ctypes.c_int(ngrids)
     )
-    E_i = None
-
-    domega_drho_i         = numpy.empty(ngrids)
-    domega_dgamma_i       = numpy.empty(ngrids)
-    d2omega_drho2_i       = numpy.empty(ngrids)
-    d2omega_dgamma2_i     = numpy.empty(ngrids)
-    d2omega_drho_dgamma_i = numpy.empty(ngrids)
-    libdft.VXC_vv10nlc_hessian_eval_omega_derivative(
-        domega_drho_i.ctypes.data_as(ctypes.c_void_p),
-        domega_dgamma_i.ctypes.data_as(ctypes.c_void_p),
-        d2omega_drho2_i.ctypes.data_as(ctypes.c_void_p),
-        d2omega_dgamma2_i.ctypes.data_as(ctypes.c_void_p),
-        d2omega_drho_dgamma_i.ctypes.data_as(ctypes.c_void_p),
-        rho_i.ctypes.data_as(ctypes.c_void_p),
-        gamma_i.ctypes.data_as(ctypes.c_void_p),
-        ctypes.c_double(C_in_omega),
-        ctypes.c_int(ngrids)
-    )
-    dkappa_drho_i   = kappa_prefactor * (1.0/6.0) * rho_i**(-5.0/6.0)
-    d2kappa_drho2_i = kappa_prefactor * (-5.0/36.0) * rho_i**(-11.0/6.0)
-
     f_gamma_i = rho_i * domega_dgamma_i * W_i
+    if kernel == 'RVV10':
+        f_theta_i = E_i + rho_i * (dkappa_drho_i * U_i + domega_drho_i * W_i)
+        f_theta_d2theta_i = f_theta_i * d2theta_drho2_i
+    else:
+        f_theta_d2theta_i = None
+    E_i = None
 
     nlc_rho = (rho_nonzero_mask, rho_i, nabla_rho_i, omega_i, kappa_i)
     nlc_kernel = (U_i, W_i, A_i, B_i, C_i,
                   domega_drho_i, domega_dgamma_i, dkappa_drho_i,
                   d2omega_drho2_i, d2omega_dgamma2_i, d2omega_drho_dgamma_i,
-                  d2kappa_drho2_i, f_gamma_i)
+                  d2kappa_drho2_i, f_gamma_i, dtheta_drho_i, f_theta_d2theta_i)
     return nlc_rho, nlc_kernel
 
 def cache_nlc_kernel_gks(mf, mol, grids, mo_coeff=None, mo_occ=None, dm0=None,
@@ -2082,7 +2134,7 @@ def get_vnlc_resp1(mf, mol, dm0, dm1s, max_memory,
     (U_i, W_i, A_i, B_i, C_i,
      domega_drho_i, domega_dgamma_i, dkappa_drho_i,
      d2omega_drho2_i, d2omega_dgamma2_i, d2omega_drho_dgamma_i,
-     d2kappa_drho2_i, f_gamma_i) = nlc_kernel
+     d2kappa_drho2_i, f_gamma_i, dtheta_drho_i, f_theta_d2theta_i) = nlc_kernel
     ngrids = rho_i.shape[0]
     ngrids_full = grids.coords.shape[0]
     grids_coords = grids.coords[rho_nonzero_mask]
@@ -2130,6 +2182,10 @@ def get_vnlc_resp1(mf, mol, dm0, dm1s, max_memory,
 
         rho_t_i   = numpy.ascontiguousarray(rho_t_i)
         gamma_t_i = numpy.ascontiguousarray(gamma_t_i)
+        if dtheta_drho_i is None:
+            theta_t_i = rho_t_i
+        else: # rVV10
+            theta_t_i = rho_t_i * dtheta_drho_i
         f_rho_t_i   = numpy.empty([n_dm1_batch, ngrids], order = "C")
         f_gamma_t_i = numpy.empty([n_dm1_batch, ngrids], order = "C")
 
@@ -2153,11 +2209,16 @@ def get_vnlc_resp1(mf, mol, dm0, dm1s, max_memory,
             d2omega_dgamma2_i.ctypes.data_as(ctypes.c_void_p),
             d2omega_drho_dgamma_i.ctypes.data_as(ctypes.c_void_p),
             d2kappa_drho2_i.ctypes.data_as(ctypes.c_void_p),
-            rho_t_i.ctypes.data_as(ctypes.c_void_p),
+            theta_t_i.ctypes.data_as(ctypes.c_void_p),
             gamma_t_i.ctypes.data_as(ctypes.c_void_p),
             ctypes.c_int(ngrids),
             ctypes.c_int(n_dm1_batch),
         )
+        theta_t_i = None
+        if dtheta_drho_i is not None: # rVV10
+            # d(dtheta/drho f_theta), from the response f_rho_t_i of f_theta
+            f_rho_t_i *= dtheta_drho_i
+            f_rho_t_i += rho_t_i * f_theta_d2theta_i
         rho_t_i = None
         gamma_t_i = None
 

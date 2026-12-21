@@ -23,13 +23,12 @@ from pyscf import lib
 from pyscf.dft import numint
 from pyscf.dft.numint import eval_mat, _dot_ao_ao, _dot_ao_dm, _tau_dot
 from pyscf.dft.numint import _scale_ao, _contract_rho
-from pyscf.dft.numint import OCCDROP
+from pyscf.dft.numint import OCCDROP, _nlc_kind
 from pyscf.dft.gen_grid import NBINS, CUTOFF, ALIGNMENT_UNIT
 from pyscf.pbc.dft.gen_grid import make_mask, BLKSIZE, UniformGrids
 from pyscf.pbc.dft import rvv10, vdwdf
 from pyscf.pbc.lib.kpts_helper import is_zero, KPT_DIFF_TOL
 from pyscf.pbc.lib.kpts import KPoints
-from pyscf.scf import dispersion
 
 
 def eval_ao(cell, coords, kpt=numpy.zeros(3), deriv=0, relativity=0, shls_slice=None,
@@ -525,15 +524,6 @@ def _format_uks_dm(dms):
 nr_rks_vxc = nr_rks
 nr_uks_vxc = nr_uks
 
-def _nlc_kind(xc_code):
-    '''Nonlocal kernel ('RVV10', 'VDW-DF' or 'VDW-DF2') of the functionals
-    in pyscf.scf.dispersion._pbc_nlc_functionals, None for other functionals'''
-    if isinstance(xc_code, str):
-        named = dispersion._pbc_nlc_functionals.get(xc_code.lower())
-        if named is not None:
-            return named[1].upper()
-    return None
-
 def nr_nlc_vxc(ni, cell, grids, xc_code, dms, relativity=0, hermi=1,
                kpts=None, kpts_band=None, max_memory=2000, verbose=None):
     '''Calculate the periodic NLC functional and potential matrix on given
@@ -541,8 +531,9 @@ def nr_nlc_vxc(ni, cell, grids, xc_code, dms, relativity=0, hermi=1,
 
     The rVV10 (:mod:`pyscf.pbc.dft.rvv10`) and vdW-DF
     (:mod:`pyscf.pbc.dft.vdwdf`) kernels are evaluated by FFT on uniform
-    grids, for the functionals of pyscf.scf.dispersion._pbc_nlc_functionals
-    (e.g. 'wb97x-rv', 'vdw-df2', 'beef-vdw'). ni.nlc_pars = (b, C) overrides
+    grids, for the functionals of pyscf.scf.dispersion._nlc_functionals
+    (e.g. 'wb97x-rv', 'vdw-df2', 'beef-vdw') and the rVV10 functionals of
+    Libxc (libxc.RVV10_XC, e.g. 'scan_rvv10'). ni.nlc_pars = (b, C) overrides
     the parameters of rVV10. The VV10 functionals of Libxc (e.g. wB97X-V) are
     not supported.
 
@@ -584,8 +575,8 @@ def nr_nlc_vxc(ni, cell, grids, xc_code, dms, relativity=0, hermi=1,
         kpts = kpts.kpts
     kpts = numpy.reshape(kpts, (-1,3))
 
-    kernel = _nlc_kind(xc_code)
-    if kernel is None:
+    kernel, nlc_coefs = numint._nlc_kernel(ni, xc_code)
+    if kernel == 'VV10':
         raise NotImplementedError(
             f'VV10 nonlocal correlation ({xc_code}) for periodic systems. Use '
             'an rVV10 functional (e.g. xc = wb97x-rv, wb97m-rv or b97m-rv), or '
@@ -613,10 +604,12 @@ def nr_nlc_vxc(ni, cell, grids, xc_code, dms, relativity=0, hermi=1,
     rho = numpy.hstack(vvrho)
 
     if kernel == 'RVV10':
-        nlc_pars = ni.nlc_pars
-        if nlc_pars is None:
-            nlc_pars = rvv10.NLC_PARAMETERS[xc_code.lower().replace('_', '-')]
-        exc, vxc = rvv10.rvv10nlc(rho, cell, grids.mesh, nlc_pars, verbose)
+        exc = 0
+        vxc = 0
+        for nlc_pars, fac in nlc_coefs:
+            e, v = rvv10.rvv10nlc(rho, cell, grids.mesh, nlc_pars, verbose)
+            exc += e * fac
+            vxc += v * fac
     else:
         exc, vxc = vdwdf.vdwdf_nlc(rho, cell, grids.mesh, vdwdf.ZAB[kernel],
                                    verbose)
@@ -1025,12 +1018,6 @@ class NumInt(lib.StreamObject, numint.LibXCMixin):
     '''
 
     cutoff = CUTOFF * 1e2  # cutoff for small AO product
-    # (b, C) to use instead of the rVV10 parameters of the functional
-    nlc_pars = None
-
-    def is_nlc(self, xc_code):
-        return (_nlc_kind(xc_code) is not None or
-                numint.LibXCMixin.is_nlc(self, xc_code))
 
     def reset(self, cell=None):
         return self
@@ -1202,12 +1189,6 @@ class KNumInt(lib.StreamObject, numint.LibXCMixin):
     '''Generalization of pyscf's NumInt class for k-point sampling and
     periodic images.
     '''
-    # (b, C) to use instead of the rVV10 parameters of the functional
-    nlc_pars = None
-
-    def is_nlc(self, xc_code):
-        return (_nlc_kind(xc_code) is not None or
-                numint.LibXCMixin.is_nlc(self, xc_code))
 
     def __init__(self, *args, **kwargs):
         # define this anonymous __init__ for backward compatibility

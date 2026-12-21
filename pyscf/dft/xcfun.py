@@ -366,6 +366,8 @@ def is_gga(xc_code):
 # Assign a temporary Id to VV10 functionals. parse_xc function needs them to
 # parse NLC functionals
 XC_CODES.update([(key, 5000+i) for i, key in enumerate(VV10_XC)])
+# Functionals of VV10_XC with the rVV10 kernel, identified by name as in libxc
+RVV10_XC = set(XC_CODES[key] for key in VV10_XC if 'RVV10' in key)
 VV10_XC.update([(5000+i, VV10_XC[key]) for i, key in enumerate(VV10_XC)])
 
 def is_nlc(xc_code):

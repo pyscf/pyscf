@@ -38,7 +38,6 @@ from pyscf.pbc.dft import numint
 from pyscf.dft import rks as mol_ks
 from pyscf.pbc.dft import multigrid
 from pyscf.pbc.lib.kpts import KPoints
-from pyscf.scf.dispersion import parse_dft
 from pyscf import __config__
 
 
@@ -294,25 +293,6 @@ class KohnShamDFT(mol_ks.KohnShamDFT):
                 logger.info(self, 'NLC parameters (b, C) = %s', nlc_pars)
             self.nlcgrids.dump_flags(verbose)
         return self
-
-    def do_nlc(self):
-        '''Check if the object needs to do nlc calculations
-        '''
-        xc, nlc, _ = parse_dft(self.xc)
-        # If nlc is disabled via self.xc
-        if nlc == 0:
-            if self.nlc == '' or self.nlc == 0:
-                return False
-            else:
-                raise RuntimeError('Conflict found between dispersion and xc.')
-
-        # If nlc is disabled via self.nlc
-        if self.nlc == 0:
-            return False
-
-        if nlc or self.nlc == 'vv10' or self._numint.is_nlc(xc):
-            return True
-        return bool(self.nlc) and numint._nlc_kind(self.nlc) is not None
 
     def reset(self, cell=None):
         pbchf.SCF.reset(self, cell)

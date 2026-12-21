@@ -183,7 +183,14 @@ def get_nlc_vxc(ni, mol, grids, xc_code, dm, relativity=0, hermi=1,
     ao_loc = mol.ao_loc_nr()
 
     vmat = numpy.zeros((3,nao,nao))
-    nlc_coefs = ni.nlc_coeff(xc_code)
+    kernel, nlc_coefs = numint._nlc_kernel(ni, xc_code)
+    if kernel == 'VV10':
+        nlc_fn = numint._vv10nlc
+    elif kernel == 'RVV10':
+        nlc_fn = numint._rvv10nlc
+    else:
+        raise NotImplementedError(
+            f'Nuclear gradients of {kernel} nonlocal correlation')
     if len(nlc_coefs) != 1:
         raise NotImplementedError('Additive NLC')
     nlc_pars, fac = nlc_coefs[0]
@@ -194,8 +201,8 @@ def get_nlc_vxc(ni, mol, grids, xc_code, dm, relativity=0, hermi=1,
         vvrho.append(make_rho(0, ao[:4], mask, 'GGA'))
     rho = numpy.hstack(vvrho)
 
-    vxc = numint._vv10nlc(rho, grids.coords, rho, grids.weights,
-                          grids.coords, nlc_pars)[1]
+    vxc = nlc_fn(rho, grids.coords, rho, grids.weights,
+                 grids.coords, nlc_pars)[1]
     vv_vxc = xc_deriv.transform_vxc(rho, vxc, 'GGA', spin=0)
 
     p1 = 0
@@ -331,6 +338,52 @@ def _vv10nlc_grad(rho, coords, vvrho, vvweight, vvcoords, nlc_pars):
     exc[threshind] = F
     return exc, Beta
 
+def _rvv10nlc_grad(rho, coords, vvrho, vvweight, vvcoords, nlc_pars):
+    '''rVV10 counterpart of _vv10nlc_grad. As in numint._rvv10nlc, the kernel
+    is that of VV10 with q for w0, 1 for kappa and theta = n kappa^{-3/2} for
+    the density.
+    '''
+    thresh = 1e-8
+    Bvv = nlc_pars[0]
+    Beta = ((3. / (Bvv * Bvv))**(0.75)) / 32.
+
+    #output
+    exc = numpy.zeros((rho[0].size, 3))
+
+    if vvcoords.size == 0:
+        return exc, Beta
+
+    #outer grid needs threshing
+    mask = rho[0] >= thresh
+    coords = numpy.asarray(coords[mask], order='C')
+    n = rho[0,mask]
+    gamma = numpy.einsum('xg,xg->g', rho[1:4,mask], rho[1:4,mask])
+    q, _, _, theta, _ = numint._rvv10_q_theta(n, gamma, nlc_pars)
+
+    #inner grid needs threshing
+    vvmask = vvrho[0] >= thresh
+    vvcoords = numpy.asarray(vvcoords[vvmask], order='C')
+    vvgamma = numpy.einsum('xg,xg->g', vvrho[1:4,vvmask], vvrho[1:4,vvmask])
+    qp, _, _, thetap, _ = numint._rvv10_q_theta(vvrho[0,vvmask], vvgamma, nlc_pars)
+    thetapW = thetap * vvweight[vvmask]
+
+    K = numpy.ones_like(q)
+    Kp = numpy.ones_like(qp)
+    F = numpy.empty(n.shape + (3,), order='C')
+    libdft.VXC_vv10nlc_grad(F.ctypes.data_as(ctypes.c_void_p),
+                            vvcoords.ctypes.data_as(ctypes.c_void_p),
+                            coords.ctypes.data_as(ctypes.c_void_p),
+                            qp.ctypes.data_as(ctypes.c_void_p),
+                            q.ctypes.data_as(ctypes.c_void_p),
+                            K.ctypes.data_as(ctypes.c_void_p),
+                            Kp.ctypes.data_as(ctypes.c_void_p),
+                            thetapW.ctypes.data_as(ctypes.c_void_p),
+                            ctypes.c_int(vvcoords.shape[0]),
+                            ctypes.c_int(coords.shape[0]))
+    #exc is multiplied by Rho later, where rVV10 has theta
+    exc[mask] = F * (theta / n)[:,None]
+    return exc, Beta
+
 def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
                           max_memory=2000, verbose=None):
     '''Full response including the response of the grids'''
@@ -417,7 +470,16 @@ def get_nlc_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=
 
     excsum = numpy.zeros((mol.natm,3))
     vmat = numpy.zeros((3,nao,nao))
-    nlc_coefs = ni.nlc_coeff(xc_code)
+    kernel, nlc_coefs = numint._nlc_kernel(ni, xc_code)
+    if kernel == 'VV10':
+        nlc_fn = numint._vv10nlc
+        nlc_grad_fn = _vv10nlc_grad
+    elif kernel == 'RVV10':
+        nlc_fn = numint._rvv10nlc
+        nlc_grad_fn = _rvv10nlc_grad
+    else:
+        raise NotImplementedError(
+            f'Nuclear gradients of {kernel} nonlocal correlation')
     if len(nlc_coefs) != 1:
         raise NotImplementedError('Additive NLC')
     nlc_pars, fac = nlc_coefs[0]
@@ -443,8 +505,8 @@ def get_nlc_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=
         ao = ni.eval_ao(mol, coords, deriv=ao_deriv, non0tab=mask,
                         cutoff=grids.cutoff)
 
-        exc, vxc = numint._vv10nlc(rho, coords, vvrho_flat, vvweights_flat,
-                                   vvcoords_flat, nlc_pars)
+        exc, vxc = nlc_fn(rho, coords, vvrho_flat, vvweights_flat,
+                          vvcoords_flat, nlc_pars)
         vv_vxc = xc_deriv.transform_vxc(rho, vxc, 'GGA', spin=0)
         wv = vv_vxc * weight
         wv[0] *= .5
@@ -466,8 +528,8 @@ def get_nlc_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=
             vvweights_sub = numpy.concatenate(
                 [r for i, r in enumerate(vvweights) if i != atm_id]
             )
-        egrad, Beta = _vv10nlc_grad(rho, coords, vvrho_sub,
-                                    vvweights_sub, vvcoords_sub, nlc_pars)
+        egrad, Beta = nlc_grad_fn(rho, coords, vvrho_sub,
+                                  vvweights_sub, vvcoords_sub, nlc_pars)
         # account for factor of 2 in double integration
         exc -= 0.5 * Beta
         # response of weights

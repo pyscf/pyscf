@@ -31,16 +31,8 @@ theta_a(r) = theta(r) p_a(q(r)),
 import numpy
 import scipy.interpolate
 from pyscf.lib import logger
+from pyscf.dft import numint
 from pyscf.pbc import tools
-
-# (b, C) of the functionals with the rVV10 kernel in
-# pyscf.scf.dispersion._pbc_nlc_functionals
-NLC_PARAMETERS = {
-    'rvv10': (6.3, 0.0093),
-    'wb97x-rv': (6.2, 0.01),
-    'wb97m-rv': (6.2, 0.01),
-    'b97m-rv': (6.0, 0.01),
-}
 
 # q mesh interpolation parameters
 Q_MIN = 1e-4
@@ -154,26 +146,15 @@ def rvv10nlc(rho, cell, mesh, nlc_pars, verbose=None):
     n = rho[0,mask]
     gamma = numpy.einsum('xg,xg->g', rho[1:4,mask], rho[1:4,mask])
 
-    # compute local quantities of VV10
-    # kappa = b 3pi/2 (n/9pi)^(1/6)
-    # w0 = sqrt(C |grad n/n|^4 + 4pi n/3)
-    # and Beta, which makes E_nl vanish for a uniform density
-    Pi43 = 4. * numpy.pi / 3.
-    Bvv, Cvv = nlc_pars
-    Kvv = Bvv * 1.5 * numpy.pi * ((9. * numpy.pi)**(-1./6.))
+    # local quantities of rVV10, and Beta, which makes E_nl vanish for a
+    # uniform density
+    q, dqdn, dqdg, theta, dthetadn = numint._rvv10_q_theta(n, gamma, nlc_pars)
+    Bvv = nlc_pars[0]
     Beta = ((3. / (Bvv * Bvv))**(0.75)) / 32.
-    kappa = Kvv * n**(1./6.)
-    w0tmp = Cvv * gamma**2 / n**4
-    w0 = (w0tmp + Pi43 * n)**.5
-    q = w0 / kappa
-    dqdn = (0.5 * Pi43 * n - 2 * w0tmp) / (n * w0 * kappa) - q / (6 * n)
-    dqdg = Cvv * gamma / (n**4 * w0 * kappa)
     # Map q0 into the range of the q mesh: q0 is saturated smoothly towards
     # Q_CUT (q ~ q0 for q0 < 3, standard vdW-DF convention) and set to Q_MIN
     # below Q_MIN (only reached in near-vacuum)
     q, dqs = _saturate_q(q)
-    theta = n * kappa**-1.5
-    dthetadn = .75 * theta / n
 
     # Split theta over the q mesh with the spline weights p_a(q), then
     # u_a(r) = sum_b int phi_ab(|r-r'|) theta_b(r') dr' by FFT
