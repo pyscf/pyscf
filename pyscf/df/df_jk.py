@@ -326,15 +326,17 @@ def get_jk(dfobj, dm, hermi=0, with_j=True, with_k=True, direct_scf_tol=1e-13):
         logger.timer(dfobj, 'df vj and vk', *t0)
         return vj, vk
 
-    if with_j:
+    compute_j = with_j and hermi != 2
+    if compute_j:
         idx = numpy.arange(nao)
         dmtril = lib.pack_tril(dms + dms.conj().transpose(0,2,1))
         dmtril[:,idx*(idx+1)//2+idx] *= .5
 
     if not with_k:
-        for eri1 in dfobj.loop():
-            # uses numpy.matmul
-            vj += dmtril.dot(eri1.T).dot(eri1)
+        if compute_j:
+            for eri1 in dfobj.loop():
+                # uses numpy.matmul
+                vj += dmtril.dot(eri1.T).dot(eri1)
 
     elif getattr(dm, 'mo_coeff', None) is not None:
         #TODO: test whether dm.mo_coeff matching dm
@@ -362,7 +364,7 @@ def get_jk(dfobj, dm, hermi=0, with_j=True, with_k=True, direct_scf_tol=1e-13):
         for eri1 in dfobj.loop(blksize):
             naux, nao_pair = eri1.shape
             assert (nao_pair == nao*(nao+1)//2)
-            if with_j:
+            if compute_j:
                 # uses numpy.matmul
                 vj += dmtril.dot(eri1.T).dot(eri1)
 
@@ -391,10 +393,12 @@ def get_jk(dfobj, dm, hermi=0, with_j=True, with_k=True, direct_scf_tol=1e-13):
         for eri1 in dfobj.loop(blksize):
             naux, nao_pair = eri1.shape
             assert (nao_pair == nao*(nao+1)//2)
-            if with_j:
+            if compute_j:
                 # uses numpy.matmul
                 vj += dmtril.dot(eri1.T).dot(eri1)
 
+            buf2 = lib.unpack_tril(eri1, out=buf[1])
+            buf2_2d = buf2.reshape(-1, nao)
             for k in range(nset):
                 buf1 = buf[0,:naux]
                 fdrv(ftrans, fmmm,
@@ -403,16 +407,23 @@ def get_jk(dfobj, dm, hermi=0, with_j=True, with_k=True, direct_scf_tol=1e-13):
                      dms[k].ctypes.data_as(ctypes.c_void_p),
                      ctypes.c_int(naux), *rargs)
 
-                buf2 = lib.unpack_tril(eri1, out=buf[1])
-                vk[k] += lib.dot(buf1.reshape(-1,nao).T, buf2.reshape(-1,nao))
+                vk[k] += lib.dot(buf1.reshape(-1,nao).T, buf2_2d)
             t1 = log.timer_debug1('jk', *t1)
 
-    if with_j: vj = lib.unpack_tril(vj, 1).reshape(dm_shape)
+    if with_j:
+        if compute_j:
+            vj = lib.unpack_tril(vj, 1).reshape(dm_shape)
+        else:
+            vj = numpy.zeros(dm_shape, dtype=numpy.float64)
     if with_k: vk = vk.reshape(dm_shape)
     logger.timer(dfobj, 'df vj and vk', *t0)
     return vj, vk
 
 def get_j(dfobj, dm, hermi=0, direct_scf_tol=1e-13):
+    if hermi == 2:
+        dm = numpy.asarray(dm)
+        assert dm.dtype == numpy.float64
+        return numpy.zeros(dm.shape, dtype=numpy.float64)
     from pyscf.scf import _vhf
     from pyscf.scf import jk
     from pyscf.df import addons
