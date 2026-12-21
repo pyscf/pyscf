@@ -378,9 +378,12 @@ def _max_deriv_order(nfunc, xc_arr):
 def test_deriv_order(xc_code, deriv, raise_error=False):
     support = deriv <= max_deriv_order(xc_code)
     if not support and raise_error:
-        from pyscf.dft import xcfun
         msg = ('libxc library does not support derivative order %d for  %s' %
                (deriv, xc_code))
+        try:
+            from pyscf.dft import xcfun
+        except (ImportError, OSError):
+            raise NotImplementedError(msg) from None
         try:
             if xcfun.test_deriv_order(xc_code, deriv, raise_error=False):
                 msg += ('''
