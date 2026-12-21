@@ -146,6 +146,53 @@ class KnownValues(unittest.TestCase):
         auxmol = df.addons.make_auxmol(mol)
         self.assertEqual(auxmol.nbas, 1)
 
+    def test_tagged_atom_auxbasis_priority(self):
+        atom = 'O 0 0 0; H@1 0 0 1; H1 0 1 0'
+        for hydrogen in ('h', 1):
+            with self.subTest(hydrogen=hydrogen):
+                mol = gto.M(atom=atom, verbose=0,
+                            basis={'default': 'sto3g', hydrogen: 'cc-pVDZ',
+                                   'h1': 'cc-pVTZ', 'O': 'cc-pVDZ'})
+                ref = gto.M(atom=atom, verbose=0,
+                            basis={'O': 'cc-pVDZ', 'H@1': 'cc-pVDZ',
+                                   'H1': 'cc-pVTZ'})
+                for mp2fit in (False, True):
+                    auxbasis = df.addons.make_auxbasis(mol, mp2fit=mp2fit)
+                    expected = df.addons.make_auxbasis(ref, mp2fit=mp2fit)
+                    for symb in ('O', 'H@1', 'H1'):
+                        self.assertEqual(auxbasis[symb], expected[symb])
+                self.assertEqual(df.addons.autoaux(mol), df.addons.autoaux(ref))
+                if bse.basis_set_exchange:
+                    self.assertEqual(df.addons.autoabs(mol), df.addons.autoabs(ref))
+                aux = df.addons.make_auxmol(mol, auxbasis={
+                    'default': 'weigend', hydrogen: 'cc-pvdz-jkfit',
+                    'h1': 'cc-pvtz-jkfit'})
+                ref_aux = df.addons.make_auxmol(ref, auxbasis={
+                    'O': 'weigend', 'H@1': 'cc-pvdz-jkfit',
+                    'H1': 'cc-pvtz-jkfit'})
+                np.testing.assert_allclose(aux.intor('int2c2e'),
+                                           ref_aux.intor('int2c2e'))
+
+    def test_inherited_autoaux_with_sparse_orbital_basis(self):
+        atom = 'H1 0 0 0; H2 0 0 1'
+        mol = gto.M(atom=atom, basis={'H': 'cc-pVDZ'}, verbose=0)
+        ref = gto.M(atom=atom, basis={'H1': 'cc-pVDZ', 'H2': 'cc-pVDZ'},
+                    verbose=0)
+        aux = df.addons.make_auxmol(mol, auxbasis={
+            'default': 'weigend', 'H': 'autoaux'})
+        ref_aux = df.addons.make_auxmol(ref, auxbasis={
+            'H1': 'autoaux', 'H2': 'autoaux'})
+        np.testing.assert_allclose(aux.intor('int2c2e'), ref_aux.intor('int2c2e'))
+
+        # No bare H orbital entry: generate each labeled atom independently.
+        mol = gto.M(atom=atom, basis={'H1': 'cc-pVDZ', 'H2': 'cc-pVTZ'},
+                    verbose=0)
+        aux = df.addons.make_auxmol(mol, auxbasis={
+            'default': 'weigend', 'H': 'autoaux'})
+        ref_aux = df.addons.make_auxmol(mol, auxbasis={
+            'H1': 'autoaux', 'H2': 'autoaux'})
+        np.testing.assert_allclose(aux.intor('int2c2e'), ref_aux.intor('int2c2e'))
+
     def test_default_auxbasis(self):
         mol = gto.M(atom='He 0 0 0; O 0 0 1', basis='ccpvdz')
         auxbasis = df.addons.make_auxbasis(mol)

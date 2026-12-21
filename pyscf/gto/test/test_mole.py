@@ -437,6 +437,29 @@ C    SP
                 aoslice = mol.aoslice_by_atom()
                 self.assertEqual((aoslice[:, 3] - aoslice[:, 2]).tolist(),
                                  [2, 5, 2, 1])
+                self.assertEqual(set(mol._basis), {'H@1', 'H:2', 'H', 'He'})
+                self.assertEqual(mol._basis['H@1'], mol._basis['H'])
+
+    def test_default_ecp_tagged_atom_priority(self):
+        atom = 'Bi@1 0 0 0; Bi 0 0 3.5'
+        for bismuth in ('bi', 83):
+            with self.subTest(bismuth=bismuth):
+                basis = {'default': 'def2-svp', bismuth: 'lanl2dz'}
+                mol = gto.M(atom=atom, basis=basis, ecp=basis, verbose=0)
+                self.assertEqual(mol._basis['Bi@1'], mol._basis['Bi'])
+                self.assertEqual(mol._ecp['Bi@1'], mol._ecp['Bi'])
+                self.assertEqual([mol.atom_nelec_core(i) for i in range(2)],
+                                 [78, 78])
+                override = dict(basis, **{'bi@1': 'def2-svp'})
+                mol = gto.M(atom=atom, basis=override, ecp=override, verbose=0)
+                self.assertEqual([mol.atom_nelec_core(i) for i in range(2)],
+                                 [60, 78])
+        mol = gto.M(atom='Bi 0 0 0; ghost-Bi 0 0 3.5',
+                    basis={'default': 'def2-svp', 'Bi': 'lanl2dz'},
+                    ecp={'default': 'def2-svp', 'Bi': 'lanl2dz'}, spin=1, verbose=0)
+        self.assertNotIn('GHOST-Bi', mol._ecp)
+        self.assertEqual(mol.atom_nelec_core(1), 0)
+
 
     def test_parse_pople_basis(self):
         self.assertEqual(len(gto.basis.load('6-31G(d)'      , 'H')), 2)

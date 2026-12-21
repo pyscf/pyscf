@@ -57,6 +57,24 @@ def tearDownModule():
 
 
 class KnownValues(unittest.TestCase):
+    def test_tagged_element_basis(self):
+        atom = 'H@1 0 0 0; H1 0 0 1'
+        kwargs = dict(atom=atom, a=numpy.eye(3)*5, verbose=0)
+        cell = pgto.M(basis={'default': 'sto3g', 'H': '631g'}, **kwargs)
+        ref = pgto.M(basis={'H@1': '631g', 'H1': '631g'}, **kwargs)
+        self.assertEqual(cell.nao_nr(), ref.nao_nr())
+        mapping, atoms, _, _ = rsdf_helper._get_refuniq_map(cell)
+        ref_mapping, ref_atoms, _, _ = rsdf_helper._get_refuniq_map(ref)
+        self.assertEqual(atoms, ref_atoms)
+        numpy.testing.assert_array_equal(mapping, ref_mapping)
+        for test_cell in (cell, ref):
+            odf = rsdf.RSDF(test_cell)
+            odf.auxbasis = 'weigend'
+            if test_cell is cell:
+                eri = odf.get_eri()
+            else:
+                numpy.testing.assert_allclose(eri, odf.get_eri(), atol=1e-10)
+
     def test_get_eri_gamma(self):
         odf = rsdf.RSDF(cell)
         odf.linear_dep_threshold = 1e-7
