@@ -299,7 +299,7 @@ XC_ALIAS.update([(key.replace('-',''), XC_ALIAS[key])
 # Functionals with the rVV10 kernel (Sabatini et al., PRB 87, 041108 (2013)).
 # Libxc marks their nonlocal correlation as VV10 and provides their (b, C); it
 # has no flag for the kernel, so they are identified by name.
-RVV10_XC = set(xc_id for key, xc_id in XC_CODES.items() if 'RVV10' in key)
+RVV10_XC = {xc_id for key, xc_id in XC_CODES.items() if 'RVV10' in key}
 
 def xc_reference(xc_code):
     '''Returns the reference to the individual XC functional'''
