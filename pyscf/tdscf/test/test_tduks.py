@@ -18,6 +18,7 @@
 
 import unittest
 import numpy
+from numpy.testing import assert_allclose
 from pyscf import lib, gto, scf, dft, symm
 from pyscf import tdscf
 
@@ -495,6 +496,38 @@ class KnownValues(unittest.TestCase):
         es = td.kernel()[0]
         self.assertAlmostEqual(lib.fp(es), 0.15403661700414412, 6)
         td.analyze()
+
+
+class FrozenCasidaValues(unittest.TestCase):
+    def check_full_rpa(self, frozen):
+        # The full RPA formulation uses the same excitation space but
+        # evaluates the XC response at the complete ground-state density.
+        with lib.with_omp_threads(1):
+            casida = tdscf.uks.CasidaTDDFT(mf_lda, frozen=frozen)
+            vind, hdiag = casida.gen_vind()
+            omega = vind(numpy.eye(len(hdiag))).T
+            actual = numpy.sqrt(numpy.linalg.eigvalsh(omega))
+
+            rpa = tdscf.uhf.TDHF(mf_lda, frozen=frozen)
+            vind, hdiag = rpa.gen_vind()
+            eigenvalues = numpy.linalg.eigvals(vind(numpy.eye(len(hdiag))).T)
+            assert_allclose(eigenvalues.imag, 0., atol=1e-9)
+            expected = numpy.sort(eigenvalues.real[eigenvalues.real > 1e-9])
+        assert_allclose(actual, expected, atol=1e-9, rtol=1e-9)
+
+    def test_frozen_occupied(self):
+        self.check_full_rpa(1)
+
+    def test_frozen_alpha_occupied(self):
+        self.check_full_rpa(([0], []))
+
+    def test_frozen_virtual(self):
+        last = mf_lda.mo_coeff.shape[-1] - 1
+        self.check_full_rpa(([last], [last]))
+
+    def test_no_frozen_orbitals(self):
+        self.check_full_rpa(None)
+
 
 if __name__ == "__main__":
     print("Full Tests for TD-UKS")

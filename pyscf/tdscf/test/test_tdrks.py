@@ -18,6 +18,7 @@
 
 import unittest
 import numpy
+from numpy.testing import assert_allclose
 from pyscf import lib, gto, scf, dft
 from pyscf.tdscf import rhf, rks
 from pyscf import tdscf
@@ -533,6 +534,34 @@ class KnownValues(unittest.TestCase):
         e_td = mf.TDDFT().kernel()[0]
         ref = [16.14837289, 28.01968627, 49.00854076]
         self.assertAlmostEqual(abs(e_td*nist.HARTREE2EV - ref).max(), 0, 4)
+
+
+class FrozenCasidaValues(unittest.TestCase):
+    def check_full_rpa(self, frozen):
+        with lib.with_omp_threads(1):
+            casida = rks.CasidaTDDFT(mf_lda, frozen=frozen)
+            vind, hdiag = casida.gen_vind()
+            omega = vind(numpy.eye(len(hdiag))).T
+            actual = numpy.sqrt(numpy.linalg.eigvalsh(omega))
+
+            # The full RPA formulation uses the same active space and
+            # evaluates the XC kernel at the full ground-state density.
+            rpa = rks.TDDFT(mf_lda, frozen=frozen)
+            vind, hdiag = rpa.gen_vind()
+            eigenvalues = numpy.linalg.eigvals(vind(numpy.eye(len(hdiag))).T)
+        assert_allclose(eigenvalues.imag, 0., atol=1e-9)
+        expected = numpy.sort(eigenvalues.real[eigenvalues.real > 1e-9])
+        assert_allclose(actual, expected, atol=1e-9, rtol=1e-9)
+
+    def test_frozen_occupied(self):
+        self.check_full_rpa(1)
+
+    def test_frozen_virtual(self):
+        self.check_full_rpa([-1])
+
+    def test_no_frozen_orbitals(self):
+        self.check_full_rpa(None)
+
 
 if __name__ == "__main__":
     print("Full Tests for TD-RKS")
