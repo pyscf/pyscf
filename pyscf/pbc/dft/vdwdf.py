@@ -12,6 +12,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+#
+# Author: Ardavan Farahvash
+#
 
 '''
 vdW-DF nonlocal correlation on uniform grids by FFT
@@ -36,7 +39,7 @@ import scipy.special
 from pyscf.lib import logger
 from pyscf.dft import libxc
 from pyscf.dft.numint import libdft
-from pyscf.pbc.dft import rvv10
+from pyscf.pbc.dft import vv10
 
 ZAB = {'VDW-DF': -0.8491, 'VDW-DF2': -1.887}
 
@@ -221,18 +224,18 @@ def vdwdf_nlc(rho, cell, mesh, zab, verbose=None):
     # Map q0 into the range of the q mesh: q0 is saturated smoothly towards
     # Q_CUT (q ~ q0 for q0 < 3, standard vdW-DF convention) and set to Q_MIN
     # below Q_MIN (only reached in near-vacuum)
-    q, dqs = rvv10._saturate_q(q0, Q_CUT, Q_MIN)
+    q, dqs = vv10._saturate_q(q0, Q_CUT, Q_MIN)
 
     # Split the density over the q mesh: theta_a(r) = n(r) p_a(q(r)), where
     # p_a are the cubic-spline interpolation weights of the mesh points
-    p, dp = rvv10._spline_basis(q, Q_MESH)
+    p, dp = vv10._spline_basis(q, Q_MESH)
     theta_a = numpy.zeros((NQ, ngrids))
     theta_a[:,mask] = p * n
     t1 = log.timer_debug1('vdW-DF q0', *t0)
     # The kernel table is built once per process; called here to time it separately
     _kernel_table()
     t1 = log.timer_debug1('vdW-DF kernel table', *t1)
-    u = rvv10._rps_convolve(theta_a, cell, mesh, _kernel_G)[:,mask]
+    u = vv10._rps_convolve(theta_a, cell, mesh, _kernel_G)[:,mask]
     theta_a = None
 
     # pu(r) = int phi(q(r)|r-r'|, q(r')|r-r'|) n(r') dr', so E_nl = 1/2 int n pu

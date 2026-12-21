@@ -422,7 +422,7 @@ class KohnShamDFT:
             return False
 
         ni = self._numint
-        return (bool(self.nlc) and ni.is_nlc(self.nlc)) or ni.is_nlc(self.xc)
+        return (isinstance(self.nlc, str) and ni.is_nlc(self.nlc)) or ni.is_nlc(self.xc)
 
     def to_rhf(self):
         '''Convert the input mean-field object to a RHF/ROHF object.

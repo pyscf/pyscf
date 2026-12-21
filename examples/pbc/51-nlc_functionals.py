@@ -1,19 +1,25 @@
 #!/usr/bin/env python
+# Copyright 2026 The PySCF Developers. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Author: Ardavan Farahvash
+#
 
 '''
-Periodic DFT with nonlocal correlation (NLC) functionals.
-
-The rVV10 functionals (rVV10, wB97X-rV, wB97M-rV, B97M-rV) and the vdW-DF
-family (vdW-DF, vdW-DF2, vdW-DF-cx, optB88-vdW, BEEF-vdW) are evaluated by
-FFT on uniform NLC grids (mf.nlcgrids, uniform by default). Each SCF cycle
-costs 40 (rVV10) or 60 (vdW-DF) FFTs on the NLC mesh; vdW-DF also builds a
-kernel table once per process (a few seconds).
-
-The VV10 functionals of Libxc (wB97X-V, wB97M-V, B97M-V, ...) are not
-available for periodic systems: a periodic VV10 kernel needs a lattice sum
-over all pairs of grid points. Their rVV10 versions keep the semilocal part
-and C of the -V functional and refit b.
+Periodic NLC Functionals
 '''
+
 
 import numpy
 from pyscf.pbc import gto, dft

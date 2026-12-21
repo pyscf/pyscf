@@ -21,7 +21,7 @@ from pyscf.dft import libxc
 from pyscf.pbc import gto as pbcgto
 from pyscf.pbc import dft as pbcdft
 from pyscf.pbc import tools
-from pyscf.pbc.dft import gen_grid, numint, rvv10, vdwdf
+from pyscf.pbc.dft import gen_grid, numint, vv10, vdwdf
 
 
 def setUpModule():
@@ -91,8 +91,8 @@ class KnownValues(unittest.TestCase):
         q1, q2 = .37, 1.9
         k = np.array([0., .3, 1., 3.])
         exact = vdwdf._radial_transform(q2/q1, k/q1) / q1**3
-        p1 = vdwdf.rvv10._spline_basis(np.array([q1]), vdwdf.Q_MESH)[0][:,0]
-        p2 = vdwdf.rvv10._spline_basis(np.array([q2]), vdwdf.Q_MESH)[0][:,0]
+        p1 = vdwdf.vv10._spline_basis(np.array([q1]), vdwdf.Q_MESH)[0][:,0]
+        p2 = vdwdf.vv10._spline_basis(np.array([q2]), vdwdf.Q_MESH)[0][:,0]
         interpolated = sum(p1[a] * p2[b] * vdwdf._kernel_G(a, b, k)
                            for a in range(vdwdf.NQ) for b in range(vdwdf.NQ))
         self.assertAlmostEqual(abs(interpolated - exact).max() / abs(exact).max(), 0, 3)
@@ -184,7 +184,7 @@ class KnownValues(unittest.TestCase):
                 else:
                     ref = 4*np.pi/G * scipy.integrate.quad(
                         lambda R: R*phi(R, qa, qb), 0, np.inf, weight='sin', wvar=G)[0]
-                val = rvv10._kernel_G(qa, qb, np.array([G]))[0]
+                val = vv10._kernel_G(qa, qb, np.array([G]))[0]
                 self.assertAlmostEqual(val / ref, 1, 7, msg=f'q={qa},{qb} G={G}')
 
     def test_rvv10_potential(self):
@@ -299,7 +299,24 @@ class KnownValues(unittest.TestCase):
         e_rvv10 = mf.kernel(dm)
         self.assertAlmostEqual(e_rvv10 - e_pbe, 0.0084391285, delta=3e-5)
 
+    def test_vv10_potential(self):
+        kpts = cell.make_kpts([2,1,1])
+        grids = gen_grid.UniformGrids(cell)
+        ni = numint.KNumInt()
+        dm = cell.KRKS(kpts=kpts).get_init_guess()
+        # Regression value
+        n, e, v = ni.nr_nlc_vxc(cell, grids, 'vv10', dm, kpts=kpts)
+        self.assertAlmostEqual(e, 0.0171640506, 9)
+
+        ddm = np.random.default_rng(5).standard_normal(dm.shape) * (1+.5j)
+        ddm = (ddm + ddm.conj().transpose(0,2,1)) * 1e-2
+        step = 1e-4
+        e_plus = ni.nr_nlc_vxc(cell, grids, 'vv10', dm + step*ddm, kpts=kpts)[1]
+        e_minus = ni.nr_nlc_vxc(cell, grids, 'vv10', dm - step*ddm, kpts=kpts)[1]
+        de_analytic = np.einsum('kij,kji->', v, ddm).real / len(kpts)
+        self.assertAlmostEqual(de_analytic, (e_plus - e_minus) / (2*step), 10)
+
 
 if __name__ == '__main__':
-    print("Full Tests for pbc.dft nonlocal correlation (vdW-DF, rVV10)")
+    print("Full Tests for pbc.dft nonlocal correlation (vdW-DF, VV10, rVV10)")
     unittest.main()

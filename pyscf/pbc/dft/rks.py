@@ -114,7 +114,7 @@ def _patch_df_beckegrids(density_fit):
         mf.grids = gen_grid.BeckeGrids(self.cell)
         mf.grids.level = getattr(__config__, 'dft_rks_RKS_grids_level',
                                  mf.grids.level)
-        # nlcgrids stay uniform: the NLC kernels (rVV10, vdW-DF) are
+        # nlcgrids stay uniform: the NLC kernels (VV10, rVV10, vdW-DF) are
         # evaluated by FFT
         return mf
     return new_df

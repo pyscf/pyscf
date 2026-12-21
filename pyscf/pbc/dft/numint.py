@@ -26,7 +26,7 @@ from pyscf.dft.numint import _scale_ao, _contract_rho
 from pyscf.dft.numint import OCCDROP, _nlc_kind
 from pyscf.dft.gen_grid import NBINS, CUTOFF, ALIGNMENT_UNIT
 from pyscf.pbc.dft.gen_grid import make_mask, BLKSIZE, UniformGrids
-from pyscf.pbc.dft import rvv10, vdwdf
+from pyscf.pbc.dft import vv10, vdwdf
 from pyscf.pbc.lib.kpts_helper import is_zero, KPT_DIFF_TOL
 from pyscf.pbc.lib.kpts import KPoints
 
@@ -529,13 +529,12 @@ def nr_nlc_vxc(ni, cell, grids, xc_code, dms, relativity=0, hermi=1,
     '''Calculate the periodic NLC functional and potential matrix on given
     grids.
 
-    The rVV10 (:mod:`pyscf.pbc.dft.rvv10`) and vdW-DF
-    (:mod:`pyscf.pbc.dft.vdwdf`) kernels are evaluated by FFT on uniform
-    grids, for the functionals of pyscf.scf.dispersion._nlc_functionals
-    (e.g. 'wb97x-rv', 'vdw-df2', 'beef-vdw') and the rVV10 functionals of
-    Libxc (libxc.RVV10_XC, e.g. 'scan_rvv10'). ni.nlc_pars = (b, C) overrides
-    the parameters of rVV10. The VV10 functionals of Libxc (e.g. wB97X-V) are
-    not supported.
+    The VV10, rVV10 (:mod:`pyscf.pbc.dft.vv10`) and vdW-DF
+    (:mod:`pyscf.pbc.dft.vdwdf`) kernels are evaluated on uniform grids, for
+    the VV10 functionals of Libxc (e.g. 'wb97x-v'), the functionals of
+    pyscf.scf.dispersion._nlc_functionals (e.g. 'wb97x-rv', 'vdw-df2',
+    'beef-vdw') and the rVV10 functionals of Libxc (libxc.RVV10_XC, e.g.
+    'scan_rvv10'). ni.nlc_pars = (b, C) overrides the parameters of rVV10.
 
     Args:
         ni : an instance of :class:`NumInt` or :class:`KNumInt`
@@ -543,7 +542,8 @@ def nr_nlc_vxc(ni, cell, grids, xc_code, dms, relativity=0, hermi=1,
         cell : an instance of :class:`Cell`
 
         grids : an instance of :class:`UniformGrids`
-            Uniform grids of the cell; the NLC kernels are evaluated by FFT.
+            Uniform grids of the cell; the NLC kernels are evaluated by FFT
+            (VV10: its long-range part).
         xc_code : str
             XC functional description.
             See :func:`parse_xc` of pyscf/dft/libxc.py for more details.
@@ -576,14 +576,8 @@ def nr_nlc_vxc(ni, cell, grids, xc_code, dms, relativity=0, hermi=1,
     kpts = numpy.reshape(kpts, (-1,3))
 
     kernel, nlc_coefs = numint._nlc_kernel(ni, xc_code)
-    if kernel == 'VV10':
-        raise NotImplementedError(
-            f'VV10 nonlocal correlation ({xc_code}) for periodic systems. Use '
-            'an rVV10 functional (e.g. xc = wb97x-rv, wb97m-rv or b97m-rv), or '
-            "nlc = 'rvv10' with mf._numint.nlc_pars = (b, C), or nlc = False "
-            'to omit the nonlocal term.')
     if not isinstance(grids, UniformGrids):
-        raise ValueError(f'{kernel} is evaluated by FFT and requires uniform '
+        raise ValueError(f'{kernel} for periodic systems requires uniform '
                          'grids, e.g. mf.nlcgrids = '
                          'pbc.dft.gen_grid.UniformGrids(cell)')
     # As for the uniform grids, a 2D cell is 3D periodic (slab images interact
@@ -603,11 +597,18 @@ def nr_nlc_vxc(ni, cell, grids, xc_code, dms, relativity=0, hermi=1,
         vvrho.append(make_rho(0, ao_k2, mask, xctype).real)
     rho = numpy.hstack(vvrho)
 
-    if kernel == 'RVV10':
+    if kernel == 'VV10':
         exc = 0
         vxc = 0
         for nlc_pars, fac in nlc_coefs:
-            e, v = rvv10.rvv10nlc(rho, cell, grids.mesh, nlc_pars, verbose)
+            e, v = vv10.vv10nlc(rho, cell, grids.mesh, nlc_pars, verbose)
+            exc += e * fac
+            vxc += v * fac
+    elif kernel == 'RVV10':
+        exc = 0
+        vxc = 0
+        for nlc_pars, fac in nlc_coefs:
+            e, v = vv10.rvv10nlc(rho, cell, grids.mesh, nlc_pars, verbose)
             exc += e * fac
             vxc += v * fac
     else:
