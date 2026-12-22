@@ -164,6 +164,30 @@ class KnownValues(unittest.TestCase):
         self.assertEqual(dft.xcfun.nlc_coeff('0.5*vv10'), (((5.9, 0.0093), .5),))
         self.assertEqual(dft.xcfun.nlc_coeff('pbe+vv10'), (((5.9, 0.0093), 1),))
 
+    def test_vv10_not_supported_by_xcfun(self):
+        # Issue #3679: VV10 placeholder ids (5000+) must not reach libxcfun.
+        # Named VV10 functionals have no semilocal mapping in this backend.
+        vv10_names = ('wb97m_v', 'b97m_v', 'wb97x_v', 'lc_vv10', 'scan_vv10',
+                      'vv10', 'b3lyp+vv10')
+        for xc in vv10_names:
+            self.assertTrue(dft.xcfun.is_nlc(xc), msg=xc)
+            self.assertRaises(NotImplementedError, dft.xcfun.xc_type, xc)
+            self.assertRaises(NotImplementedError, dft.xcfun.eval_xc, xc, rho[0])
+
+        # parse_xc still exposes placeholder ids for nlc_coeff / is_nlc
+        self.assertTrue(dft.xcfun.is_nlc('vv10'))
+        self.assertEqual(dft.xcfun.nlc_coeff('vv10'), (((5.9, 0.0093), 1),))
+        # Documented XCFun + NLC path: semilocal xc, NLC via mf.nlc
+        self.assertEqual(dft.xcfun.xc_type('b3lyp'), 'GGA')
+        self.assertEqual(dft.xcfun.xc_type('pbe'), 'GGA')
+        self.assertEqual(dft.xcfun.xc_type('scan'), 'MGGA')
+
+        mol_h2 = gto.M(atom='H 0 0 0; H 0 0 0.74', basis='sto-3g', verbose=0)
+        mf = dft.RKS(mol_h2)
+        mf.xc = 'wb97m_v'
+        mf._numint.libxc = dft.xcfun
+        self.assertRaises(NotImplementedError, mf.kernel)
+
     def test_lda(self):
         e,v,f,k = dft.xcfun.eval_xc('lda,', rho[0], deriv=3)
         self.assertAlmostEqual(numpy.dot(rho[0], e)   , -789.1150849798871 , 8)

@@ -31,6 +31,11 @@
     #include "libxsmm.h"
 #endif
 #define EXPMIN          -700
+// exp_corr is the product of three exp factors. Each of them is capped at
+// exp(EXPCAP_ARG) so that the product cannot overflow. Such caps are only
+// reached by grid points whose separable gaussian factors are below
+// exp(EXPMIN), i.e. whose weight is zero in double precision.
+#define EXPCAP_ARG      (-EXPMIN / 4.)
 
 int get_lmax(int ish0, int ish1, int* bas)
 {
@@ -566,11 +571,12 @@ static void _nonorth_exp_i(double* out, int* bounds, int i0, double alpha)
     int i;
     int istart = bounds[0];
     int iend = bounds[1];
-    const double c_exp = exp(alpha);
+    const double c_max = exp(EXPCAP_ARG);
+    const double c_exp = exp(MIN(alpha, EXPCAP_ARG));
 
-    out[0] = exp(alpha * (istart - i0));
+    out[0] = exp(MIN(alpha * (istart - i0), EXPCAP_ARG));
     for (i = 1; i < (iend - istart); i++) {
-        out[i] = out[i-1] * c_exp;
+        out[i] = MIN(out[i-1] * c_exp, c_max);
     }
 }
 
@@ -586,8 +592,9 @@ static void _nonorth_exp_ij(double* out, int* bounds_i, int* bounds_j,
     const int jend = bounds_j[1];
     const int nj = jend - jstart;
 
-    double c_exp = exp(alpha);
-    double c_exp_i = exp(alpha * (istart - i0));
+    const double c_max = exp(EXPCAP_ARG);
+    double c_exp = exp(MIN(alpha, EXPCAP_ARG));
+    double c_exp_i = exp(MIN(alpha * (istart - i0), EXPCAP_ARG));
     double ctmp, c_exp_j;
     double *pout;
 
@@ -596,26 +603,26 @@ static void _nonorth_exp_ij(double* out, int* bounds_i, int* bounds_j,
         pout = out + ni * j;
         double ctmp1 = ctmp;
         for (i = 0; i < ni; i++) {
-            pout[i] *= ctmp1;
-            ctmp1 *= c_exp_j;
+            pout[i] = MIN(pout[i] * ctmp1, c_max);
+            ctmp1 = MIN(ctmp1 * c_exp_j, c_max);
         }
-        ctmp *= c_exp_i;
-        c_exp_j *= c_exp;
+        ctmp = MIN(ctmp * c_exp_i, c_max);
+        c_exp_j = MIN(c_exp_j * c_exp, c_max);
     }
 
-    c_exp_i = 1. / c_exp_i;
-    c_exp = 1. / c_exp;
+    c_exp_i = exp(MIN(alpha * (i0 - istart), EXPCAP_ARG));
+    c_exp = exp(MIN(-alpha, EXPCAP_ARG));
     ctmp = c_exp_i;
     c_exp_j = c_exp;
     for (j = j0 - jstart - 1; j >= 0; j--) {
         pout = out + ni * j;
         double ctmp1 = ctmp;
         for (i = 0; i < ni; i++) {
-            pout[i] *= ctmp1;
-            ctmp1 *= c_exp_j;
+            pout[i] = MIN(pout[i] * ctmp1, c_max);
+            ctmp1 = MIN(ctmp1 * c_exp_j, c_max);
         }
-        ctmp *= c_exp_i;
-        c_exp_j *= c_exp;
+        ctmp = MIN(ctmp * c_exp_i, c_max);
+        c_exp_j = MIN(c_exp_j * c_exp, c_max);
     }
 }
 
@@ -648,7 +655,7 @@ static void _nonorth_exp_correction(double* exp_corr, int* bounds,
     for (i = 0; i < 3; i++) {
         int i1 = idx[i][0];
         int i2 = idx[i][1];
-        double c_exp = exp(c[i] * roff[i1] * roff[i2]);
+        double c_exp = exp(MIN(c[i] * roff[i1] * roff[i2], EXPCAP_ARG));
 
         _nonorth_exp_i(exp1, bounds+i1*2, rp_latt[i1], c[i] * roff[i2]);
         _nonorth_exp_i(exp2, bounds+i2*2, rp_latt[i2], c[i] * roff[i1]);

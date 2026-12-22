@@ -22,6 +22,7 @@ Extension to numpy and scipy
 
 import os
 import ctypes
+import functools
 import numpy
 import numpy as np
 import scipy.linalg
@@ -907,6 +908,13 @@ def ddot(a, b, alpha=1, c=None, beta=0):
     else:
         assert (c.shape == (m,n))
 
+    if (m == n and beta == 0 and trans_a != trans_b and k > m * 3
+            and a.ctypes.data == b.ctypes.data
+            and a.shape == b.shape and a.strides == b.strides
+            and a.flags.c_contiguous and c.flags.c_contiguous
+            and not numpy.shares_memory(a, c)):
+        return _dsyrk(trans_b, n, k, b, c, alpha, beta)
+
     return _dgemm(trans_a, trans_b, m, n, k, a, b, c, alpha, beta)
 
 def zdot(a, b, alpha=1, c=None, beta=0):
@@ -1050,6 +1058,26 @@ def _dgemm(trans_a, trans_b, m, n, k, a, b, c, alpha=1, beta=0,
                        ctypes.c_int(offsetb), ctypes.c_int(offseta),
                        ctypes.c_int(offsetc),
                        b.ctypes.data_as(ctypes.c_void_p),
+                       a.ctypes.data_as(ctypes.c_void_p),
+                       c.ctypes.data_as(ctypes.c_void_p),
+                       ctypes.c_double(alpha), ctypes.c_double(beta))
+    return c
+
+def _dsyrk(trans, n, k, a, c, alpha=1, beta=0, offseta=0, offsetc=0):
+    if a.size == 0:
+        if beta == 0:
+            c[:] = 0
+        else:
+            c[:] *= beta
+        return c
+
+    assert (a.flags.c_contiguous)
+    assert (c.flags.c_contiguous)
+
+    _np_helper.NPdsyrk(ctypes.c_char(trans.encode('ascii')),
+                       ctypes.c_int(n), ctypes.c_int(k),
+                       ctypes.c_int(a.shape[1]), ctypes.c_int(c.shape[1]),
+                       ctypes.c_int(offseta), ctypes.c_int(offsetc),
                        a.ctypes.data_as(ctypes.c_void_p),
                        c.ctypes.data_as(ctypes.c_void_p),
                        ctypes.c_double(alpha), ctypes.c_double(beta))
@@ -1206,6 +1234,23 @@ def cartesian_prod(arrays, out=None):
 
     return out.reshape(nd,-1).T
 
+@functools.lru_cache(maxsize=256)
+def _parse_direct_sum_subscripts(subscripts):
+    if '->' in subscripts:
+        src_str, dest = subscripts.split('->')
+        dest = dest.replace(' ', '')
+    else:
+        src_str, dest = subscripts, None
+    s = src_str.replace(' ', '').replace(',', '+')
+    if s[0] not in '+-':
+        s = '+' + s
+    sign = tuple(x for x in s if x in '+-')
+    src = tuple(s[1:].replace('-', '+').split('+'))
+    if dest is None:
+        dest = ''.join(src)
+    return sign, src, dest
+
+
 def direct_sum(subscripts, *operands):
     '''Apply the summation over many operands with the einsum fashion.
 
@@ -1231,26 +1276,8 @@ def direct_sum(subscripts, *operands):
     0.0
     '''
 
-    def sign_and_symbs(subscript):
-        ''' sign list and notation list'''
-        subscript = subscript.replace(' ', '').replace(',', '+')
-
-        if subscript[0] not in '+-':
-            subscript = '+' + subscript
-        sign = [x for x in subscript if x in '+-']
-
-        symbs = subscript[1:].replace('-', '+').split('+')
-        #s = ''.join(symbs)
-        #assert (len(set(s)) == len(s))  # make sure no duplicated symbols
-        return sign, symbs
-
-    if '->' in subscripts:
-        src, dest = subscripts.split('->')
-        sign, src = sign_and_symbs(src)
-        dest = dest.replace(' ', '')
-    else:
-        sign, src = sign_and_symbs(subscripts)
-        dest = ''.join(src)
+    sign, src_t, dest = _parse_direct_sum_subscripts(subscripts)
+    src = list(src_t)
     assert (len(src) == len(operands))
 
     for i, symb in enumerate(src):

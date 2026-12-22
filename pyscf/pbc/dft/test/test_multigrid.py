@@ -629,6 +629,22 @@ class KnownValues(unittest.TestCase):
         actual = tools.ifft(rhoG[0], cell.mesh)*np.prod(cell.mesh)/cell.vol
         np.testing.assert_allclose(actual, expected, atol=1e-8)
 
+    def test_nonorth_exp_overflow(self):
+        from pyscf.pbc.dft.multigrid import MultiGridNumInt2
+        cell = gto.M(
+            atom='H 0 0 0; H 1.0 0.5 0.5',
+            a=[[4.0, 0.0, 0.0], [3.5, 1.5, 0.0], [3.0, 1.0, 1.5]],
+            basis='gth-szv',
+            pseudo='gth-pbe',
+            ke_cutoff=30,
+            verbose=0,
+        )
+        mf = dft.RKS(cell, xc='pbe')
+        mf._numint = MultiGridNumInt2(cell)
+        e = mf.kernel()
+        self.assertTrue(np.isfinite(e))
+        self.assertAlmostEqual(e, -1.6162990953621397, 8)
+
 if __name__ == '__main__':
     print("Full Tests for multigrid")
     unittest.main()

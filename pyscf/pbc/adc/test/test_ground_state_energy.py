@@ -19,6 +19,7 @@ import unittest
 import numpy
 from pyscf.pbc import gto
 from pyscf.pbc import scf,adc,mp
+from pyscf.pbc.adc import kadc_ao2mo
 from pyscf import adc as mol_adc
 from pyscf.pbc.tools.pbc import super_cell
 
@@ -73,7 +74,7 @@ class KnownValues(unittest.TestCase):
 
         self.assertAlmostEqual(diff_mp2, 0.0000000000, 4)
 
-    def test_check_periodic_mp3_skip(self):
+    def test_check_periodic_mp3(self):
         kpts = cell.make_kpts((nmp))
         kpts -= kpts[0]
         kmf = scf.KRHF(cell, kpts,exxdiv=None).density_fit().run()
@@ -82,6 +83,18 @@ class KnownValues(unittest.TestCase):
         e_mp, t1, t2 = myadc.kernel_gs()
 
         self.assertAlmostEqual(e_mp, -0.0208366685, 4)
+
+    def test_check_periodic_mp3_hdf5(self):
+        kpts = cell.make_kpts(nmp, with_gamma_point=True)
+        kmf = scf.KRHF(cell, kpts, exxdiv=None).run()
+        myadc = adc.KRADC(kmf)
+        myadc.method = 'adc(3)'
+        eris = kadc_ao2mo.transform_integrals_outcore(myadc)
+        with eris.feri:
+            e_mp3 = myadc.kernel_gs(eris=eris)[0]
+
+        # Reference from the in-memory ladder using the same FFTDF integrals.
+        self.assertAlmostEqual(e_mp3, -0.021717594768, places=6)
 
 if __name__ == "__main__":
     print("Ground state calculations for helium")

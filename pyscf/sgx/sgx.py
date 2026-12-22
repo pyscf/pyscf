@@ -240,6 +240,12 @@ class _SGXHF:
 
     def nuc_grad_method(self):
         from pyscf.sgx.grad import rhf, uhf, rks, uks
+        if self.istype('_Solvation'):
+            raise NotImplementedError(
+                'Gradients of solvent are not computed. '
+                'Solvent must be applied after SGX, e.g.\n'
+                'mf = sgx_fit(mol.RKS()).PCM()'
+            )
         if isinstance(self, (scf.uhf.UHF, scf.rohf.ROHF)):
             if isinstance(self, scf.hf.KohnShamDFT):
                 return uks.Gradients(self)

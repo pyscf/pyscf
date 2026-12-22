@@ -1397,10 +1397,8 @@ def krylov(aop, b, x0=None, tol=1e-10, max_cycle=30, dot=numpy.dot,
         g[i] = dot(b, numpy.asarray(xs[i]).conj())
 
     # The trial vectors can be linearly dependent to working precision, which makes h
-    # singular. Solve in the eigenvectors of the overlap above lindep.
-    e, u = numpy.linalg.eigh(s)
-    t = u[:,e > lindep] / numpy.sqrt(e[e > lindep])
-    c = t.dot(numpy.linalg.solve(t.conj().T.dot(h).dot(t), t.conj().T.dot(g)))
+    # singular.
+    c = _solve_lindep(h, s, g, lindep)
     x = _gen_x0(c, xs)
 
     # Verify the true residual (1+a)x - b without an extra matvec call.
@@ -1454,6 +1452,14 @@ def krylov(aop, b, x0=None, tol=1e-10, max_cycle=30, dot=numpy.dot,
     return x
 
 
+def _solve_lindep(h, s, g, lindep):
+    '''Solve h c = g for trial vectors whose overlap is s.  The solve runs in
+    the eigenvectors of s above lindep, so linearly dependent trial vectors do
+    not make h singular.'''
+    e, u = numpy.linalg.eigh(s)
+    t = u[:,e > lindep] / numpy.sqrt(e[e > lindep])
+    return t.dot(numpy.linalg.solve(t.conj().T.dot(h).dot(t), t.conj().T.dot(g)))
+
 def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
                     max_cycle, dot, hermi, max_memory, verbose, restart):
     '''Refine a failed multi-root Krylov solution by solving each RHS in its
@@ -1488,6 +1494,7 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
     AXs = numpy.array(ax, dtype=dtype)       # (nd, ndim)
     ip = numpy.asarray(innerprod)
     hs = Xs.conj() @ (Xs + AXs).T            # shared [:nd,:nd] block of h_k
+    ss = Xs.conj() @ Xs.T                    # shared [:nd,:nd] block of s_k
 
     # Shared-subspace Galerkin solution per RHS and its cheap true residual
     x_accum[:] = c.T @ Xs
@@ -1567,7 +1574,14 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
             g_k = numpy.empty(nd_k, dtype=dtype)
             g_k[:nd] = g[:,k]
             g_k[nd:] = Xe.conj() @ _b[k]
-            ck = numpy.linalg.solve(h_k, g_k)
+            # An extension vector of a stalled root can repeat a direction
+            # already in [Xs; Xe], and h_k is then singular.
+            s_k = numpy.empty((nd_k, nd_k), dtype=dtype)
+            s_k[:nd,:nd] = ss
+            s_k[:nd,nd:] = Xs.conj() @ Xe.T
+            s_k[nd:,:nd] = s_k[:nd,nd:].conj().T
+            s_k[nd:,nd:] = Xe.conj() @ Xe.T
+            ck = _solve_lindep(h_k, s_k, g_k, lindep)
             xk = ck[:nd] @ Xs + ck[nd:] @ Xe
             rk = _b[k] - xk - (ck[:nd] @ AXs + ck[nd:] @ AXe)
             rnorm = abs(dot(rk.conj(), rk).real) ** .5

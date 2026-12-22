@@ -650,7 +650,7 @@ class KUCCSD(uccsd.UCCSD):
         uccsd.UCCSD.__init__(self, mf, frozen, mo_coeff, mo_occ)
         self.kpts = mf.kpts
         self.mo_energy = mf.mo_energy
-        self.khelper = kpts_helper.KptsHelper(mf.cell, self.kpts)
+        self.khelper = kpts_helper.KptsHelper(mf.cell, self.kpts, init_symm_map=False)
         self.direct = True  # If possible, use GDF to compute Wvvvv on-the-fly
 
     @property
