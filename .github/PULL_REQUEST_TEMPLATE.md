@@ -5,7 +5,7 @@ One or two sentences: what changes and why.
 Link the related issue(s). Use `Fixes #1234` when this PR should close the issue, or `Related to #1234` when it is related but should not close it. If no issue exists, consider opening one first to provide the context (bug, unexpected behavior, missing feature, etc). If no issue is linked, the PR description should provide enough information to understand the motivation and context, such as a bug reproducer.
 
 **Tests and benchmarks**
-- List the test files (new, changed, or exercised) and briefly summarize what was tested.
+- List the new or changed test files. Summarize how this PR is exercised by the tests, including any existing tests used.
 - For performance-motivated PRs, provide representative before/after benchmarks, including the command or script, workload/problem size, hardware and software environment, and threading settings.
 
 **Notes**
