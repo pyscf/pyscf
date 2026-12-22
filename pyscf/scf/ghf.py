@@ -87,7 +87,7 @@ def init_guess_by_chkfile(mol, chkfile_name, project=None):
                 dm = hf.make_rdm1(mo, mo_occ)
         else:  # RHF
             mo_coeff = fproj(mo)
-            mo_occa = (mo_occ>1e-8).astype(numpy.double)
+            mo_occa = numpy.clip(mo_occ, 0., 1.)
             mo_occb = mo_occ - mo_occa
             dma, dmb = uhf.make_rdm1([mo_coeff]*2, (mo_occa, mo_occb))
             dm = scipy.linalg.block_diag(dma, dmb)

@@ -103,7 +103,7 @@ def init_guess_by_chkfile(mol, chkfile_name, project=None):
         if numpy.iscomplexobj(mo):
             raise NotImplementedError('TODO: project DHF orbital to UHF orbital')
         mo_coeff = fproj(mo)
-        mo_occa = (mo_occ>1e-8).astype(numpy.double)
+        mo_occa = numpy.clip(mo_occ, 0., 1.)
         mo_occb = mo_occ - mo_occa
         dm = make_rdm1([mo_coeff,mo_coeff], [mo_occa,mo_occb])
     else:  #UHF
