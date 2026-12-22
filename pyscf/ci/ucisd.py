@@ -935,7 +935,8 @@ class UCISD(cisd.CISD):
     def ao2mo(self, mo_coeff=None):
         nmoa, nmob = self.get_nmo()
         nocca, noccb = self.get_nocc()
-        mem_incore = uccsd._incore_eris_memory(nmoa, nmob, nocca, noccb)
+        nao = self.mo_coeff[0].shape[0]
+        mem_incore = uccsd._incore_eris_memory(nao, nmoa, nmob, nocca, noccb)
         mem_now = lib.current_memory()[0]
         if (self._scf._eri is not None and
             (mem_incore+mem_now < self.max_memory) or self.mol.incore_anyway):
