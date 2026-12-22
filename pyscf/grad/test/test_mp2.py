@@ -14,6 +14,7 @@
 # limitations under the License.
 
 import unittest
+import numpy
 from pyscf import gto, lib
 from pyscf import scf, dft
 from pyscf import mp
@@ -86,6 +87,35 @@ class KnownValues(unittest.TestCase):
         g_scan = mp_scanner.nuc_grad_method().as_scanner()
         g1 = g_scan(mol.atom)[1]
         self.assertAlmostEqual(g1[0,2], (e1-e0)*500, 6)
+
+    def test_dip_moment_against_finite_field(self):
+        # The MP2 energy in a field F added to the core Hamiltonian as F.r gives
+        # mu = sum_A Z_A R_A - dE/dF. The molecule is in the yz plane with its
+        # dipole along z.
+        g = mp.MP2(mf).run().nuc_grad_method()
+        g.kernel()
+        dip = g.dip_moment(unit='AU', verbose=0)
+
+        r = mol.intor('int1e_r')
+        def energy(fz):
+            mf1 = scf.RHF(mol)
+            h = mf1.get_hcore()
+            mf1.get_hcore = lambda *args: h + fz * r[2]
+            mf1.conv_tol = 1e-13
+            # The MP2 energy is not variational in the orbitals and the step
+            # below scales energy errors by 5000, so the orbitals are converged too.
+            mf1.conv_tol_grad = 1e-9
+            mf1.kernel()
+            return mp.MP2(mf1).run().e_tot
+        step = 1e-4
+        nuc = numpy.einsum('i,i->', mol.atom_charges(), mol.atom_coords()[:,2])
+        ref = nuc - (energy(step) - energy(-step)) / (2 * step)
+        self.assertAlmostEqual(dip[2], ref, 6)
+
+    def test_rdm1_relaxed_before_kernel(self):
+        g = mp.MP2(mf).nuc_grad_method()
+        with self.assertRaises(RuntimeError):
+            g.make_rdm1_relaxed()
 
     def test_frozen(self):
         pt = mp.mp2.MP2(mf)

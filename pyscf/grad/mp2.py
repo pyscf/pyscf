@@ -37,6 +37,10 @@ def grad_elec(mp_grad, t2, atmlst=None, verbose=logger.INFO):
     log = logger.new_logger(mp, verbose)
     time0 = logger.process_clock(), logger.perf_counter()
 
+    if getattr(mp._scf, 'with_df', None) is not None:
+        log.warn('%s has a density-fitted reference, which is inconsistent '
+                 'with the four-index ERI derivatives used here', mp)
+
     log.debug('Build mp2 rdm1 intermediates')
     d1 = mp2._gamma1_intermediates(mp, t2)
     doo, dvv = d1
@@ -166,6 +170,10 @@ def grad_elec(mp_grad, t2, atmlst=None, verbose=logger.INFO):
     # Hartree-Fock part contribution
     dm1p = hf_dm1 + dm1*2
     dm1 += hf_dm1
+    # The relaxed one-particle density (AO basis, SCF part included) that the
+    # Hellmann-Feynman term below contracts with h1: it is dE/dh, so one-electron
+    # properties such as the dipole moment follow from it without a second solve.
+    mp_grad.rdm1_relaxed = dm1
     zeta += rhf_grad.make_rdm1e(mo_energy, mo_coeff, mp.mo_occ)
 
     for k, ia in enumerate(atmlst):
@@ -293,7 +301,51 @@ def _index_frozen_active(frozen_mask, mo_occ):
 
 class Gradients(rhf_grad.GradientsBase):
 
+    _keys = {'rdm1_relaxed'}
+
+    # The relaxed density in the AO basis, set by each gradient evaluation
+    rdm1_relaxed = None
+
     grad_elec = grad_elec
+
+    def make_rdm1_relaxed(self, ao_repr=False):
+        '''Return the relaxed MP2 one-particle density of the last gradient evaluation.
+
+        The density is spin-summed and includes the SCF part and the orbital
+        response, as in :meth:`pyscf.mp.dfmp2_native.DFRMP2.make_rdm1_relaxed`.
+        It is formed by :meth:`kernel`; no response equations are solved here.
+
+        Kwargs:
+            ao_repr : bool
+                If True, return the density in the AO basis, shape (nao,nao).
+                Otherwise in the MO basis of ``self.base.mo_coeff``, all
+                orbitals including frozen ones, shape (nmo,nmo) with
+                nmo = ``mo_coeff.shape[1]``.
+        '''
+        dm = self.rdm1_relaxed
+        if dm is None:
+            raise RuntimeError('No relaxed density yet: run kernel() first; '
+                               'the gradient evaluation forms it.')
+        if ao_repr:
+            return dm.copy()
+        mo_coeff = self.base.mo_coeff
+        sc = numpy.dot(self.base._scf.get_ovlp(), mo_coeff)
+        return reduce(numpy.dot, (sc.T, dm, sc))
+
+    def dip_moment(self, mol=None, unit='Debye', verbose=logger.NOTE, **kwargs):
+        '''Return the dipole moment of the relaxed MP2 density of the last gradient evaluation.
+
+        The electronic part is -dE/dF of the MP2 energy in a uniform electric
+        field F, orbital response included; the SCF object's dip_moment adds the
+        nuclear part. Other keyword arguments, e.g. origin, are passed to it.
+        Call :meth:`kernel` first.
+
+        Returns:
+            The dipole moment, ndarray of shape (3,) in the given unit.
+        '''
+        if mol is None: mol = self.mol
+        dm = self.make_rdm1_relaxed(ao_repr=True)
+        return self.base._scf.dip_moment(mol, dm, unit, verbose=verbose, **kwargs)
 
     def kernel(self, t2=None, atmlst=None, verbose=None):
         log = logger.new_logger(self, verbose)
