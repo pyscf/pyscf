@@ -427,7 +427,80 @@ class EOMIP_Ta(EOMIP):
 # EOM-EA-CCSD
 ########################################
 
+def _uses_df_ladder(imds):
+    return imds.Wvvvv is None and getattr(imds.eris, 'Lpv', None) is not None
+
+
+def _add_df_ladder(imds, kshift, r2, Hr2, max_memory, left=False):
+    t1, t2 = imds.t1, imds.t2
+    nkpts, nocc, nvir = t1.shape
+    Lpv = imds.eris.Lpv
+    kconserv = imds.kconserv
+    if not r2.size:
+        return
+
+    nrows = r2.shape[2] * nocc
+    # Two dressed factors and two layouts of the half-transformed trial block.
+    itemsize = np.result_type(Lpv[0, 0].dtype, t1.dtype, r2.dtype).itemsize
+    bytes_per_aux = 2 * (1 + nrows) * nvir**2 * itemsize
+    available = (max_memory - lib.current_memory()[0]) * 1e6 - 3 * nrows * nvir**2 * itemsize
+    # Keep the auxiliary work arrays within the size of the replaced Wvvvv block.
+    workspace = min(available, nvir**4 * itemsize)
+    aux_block = max(1, int(workspace / bytes_per_aux))
+
+    first, second = (t2, imds.Woovv) if left else (imds.Woovv, t2)
+    for kj in range(nkpts):
+        # At fixed total pair momentum the occupied-pair term factors
+        # across all input and output virtual momenta.
+        for km in range(nkpts):
+            kl = kconserv[kshift, km, kj]
+            ml_sj = einsum('mlcd,sjcd->mlsj', first[km, kl, 0], r2[kj, 0])
+            for kc in range(1, nkpts):
+                ml_sj += einsum('mlcd,sjcd->mlsj', first[km, kl, kc], r2[kj, kc])
+            for ka in range(nkpts):
+                Hr2[kj, ka] += einsum('mlab,mlsj->sjab', second[km, kl, ka], ml_sj)
+
+        # The left operator transposes both virtual factors without conjugating.
+        partners = kconserv[kshift, :, kj]
+        for kin in range(nkpts):
+            trial = np.ascontiguousarray(r2[kj, kin].transpose(2, 0, 1, 3))
+            trial = trial.reshape(nvir, nrows*nvir)
+            for kout in range(nkpts):
+                ka, kc = (kin, kout) if left else (kout, kin)
+                kb, kd = partners[ka], partners[kc]
+                la, lb = Lpv[ka, kc], Lpv[kb, kd]
+                out = Hr2[kj, kout].reshape(nrows*nvir, nvir)
+                for p0, p1 in lib.prange(0, len(la), aux_block):
+                    A = imd._dressed_Lvv(t1[ka], la[p0:p1])
+                    B = imd._dressed_Lvv(t1[kb], lb[p0:p1])
+                    if left:
+                        A = np.ascontiguousarray(A.transpose(0, 2, 1))
+                    else:
+                        B = np.ascontiguousarray(B.transpose(0, 2, 1))
+                    tmp = A.reshape(-1, nvir) @ trial
+                    tmp = tmp.reshape(p1-p0, nvir, nrows, nvir).transpose(2, 1, 0, 3)
+                    tmp = np.ascontiguousarray(tmp).reshape(nrows*nvir, -1)
+                    out += (tmp @ B.reshape(-1, nvir)) / nkpts
+                    del A, B, tmp
+
+
+def _df_ladder_diag(imds, ka, kb):
+    t1, t2 = imds.t1, imds.t2
+    Lpv = imds.eris.Lpv
+    diag_a = imd._dressed_Lvv_diag(t1[ka], Lpv[ka, ka])
+    diag_b = imd._dressed_Lvv_diag(t1[kb], Lpv[kb, kb])
+    diag = diag_a.T @ diag_b / len(t1)
+    for km in range(len(t1)):
+        kl = imds.kconserv[ka, km, kb]
+        diag += einsum('mlab,mlab->ab', imds.Woovv[km, kl, ka], t2[km, kl, ka])
+    return diag
+
+
 def eaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
+    return _eaccsd_matvec(eom, (vector,), kshift, imds, diag)[0]
+
+
+def _eaccsd_matvec(eom, vectors, kshift, imds, diag):
     # Ref: Nooijen and Bartlett, J. Chem. Phys. 102, 3629 (1994) Eqs.(30)-(31)
     if imds is None: imds = eom.make_imds()
     nmo = eom.nmo
@@ -435,28 +508,31 @@ def eaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
     nkpts, nocc, nvir = imds.t1.shape
     kconserv = imds.kconserv
 
-    vector = eom.mask_frozen(vector, kshift, const=0.0)
-    r1, r2 = eom.vector_to_amplitudes(vector)
+    r1, r2 = zip(*(eom.vector_to_amplitudes(eom.mask_frozen(vector, kshift, const=0.0))
+                   for vector in vectors))
+    # Keep the vector index adjacent to the orbital indices in each k-point block.
+    r1 = np.stack(r1)
+    r2 = r2[0][:, :, None] if len(r2) == 1 else np.stack(r2, axis=2)
 
     # Eq. (30)
     # 1p-1p block
-    Hr1 = einsum('ac,c->a', imds.Lvv[kshift], r1)
+    Hr1 = einsum('ac,sc->sa', imds.Lvv[kshift], r1)
     # 1p-2p1h block
     for kl in range(nkpts):
-        Hr1 += 2. * einsum('ld,lad->a', imds.Fov[kl], r2[kl, kshift])
-        Hr1 += -einsum('ld,lda->a', imds.Fov[kl], r2[kl, kl])
+        Hr1 += 2. * einsum('ld,slad->sa', imds.Fov[kl], r2[kl, kshift])
+        Hr1 += -einsum('ld,slda->sa', imds.Fov[kl], r2[kl, kl])
         for kc in range(nkpts):
             kd = kconserv[kshift, kc, kl]
-            Hr1 += 2. * einsum('alcd,lcd->a', imds.Wvovv[kshift, kl, kc], r2[kl, kc])
-            Hr1 += -einsum('aldc,lcd->a', imds.Wvovv[kshift, kl, kd], r2[kl, kc])
+            Hr1 += 2. * einsum('alcd,slcd->sa', imds.Wvovv[kshift, kl, kc], r2[kl, kc])
+            Hr1 += -einsum('aldc,slcd->sa', imds.Wvovv[kshift, kl, kd], r2[kl, kc])
 
     # Eq. (31)
     # 2p1h-1p block
     Hr2 = np.zeros(r2.shape, dtype=np.result_type(imds.Wvvvo.dtype, r1.dtype))
     for kj in range(nkpts):
         for ka in range(nkpts):
-            kb = kconserv[kshift,ka,kj]
-            Hr2[kj,ka] += einsum('abcj,c->jab',imds.Wvvvo[ka,kb,kshift],r1)
+            kb = kconserv[kshift, ka, kj]
+            Hr2[kj, ka] += einsum('abcj,sc->sjab', imds.Wvvvo[ka, kb, kshift], r1)
 
     # 2p1h-2p1h block
     if eom.partition == 'mp':
@@ -466,42 +542,48 @@ def eaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
         for kj in range(nkpts):
             for ka in range(nkpts):
                 kb = kconserv[kshift, ka, kj]
-                Hr2[kj, ka] -= einsum('lj,lab->jab', foo[kj], r2[kj, ka])
-                Hr2[kj, ka] += einsum('ac,jcb->jab', fvv[ka], r2[kj, ka])
-                Hr2[kj, ka] += einsum('bd,jad->jab', fvv[kb], r2[kj, ka])
+                Hr2[kj, ka] -= einsum('lj,slab->sjab', foo[kj], r2[kj, ka])
+                Hr2[kj, ka] += einsum('ac,sjcb->sjab', fvv[ka], r2[kj, ka])
+                Hr2[kj, ka] += einsum('bd,sjad->sjab', fvv[kb], r2[kj, ka])
     elif eom.partition == 'full':
         if diag is not None:
             diag = eom.get_diag(imds=imds)
         diag_matrix2 = eom.vector_to_amplitudes(diag, nmo, nocc)[1]
-        Hr2 += diag_matrix2 * r2
+        Hr2 += diag_matrix2[:, :, None] * r2
     else:
+        df_ladder = _uses_df_ladder(imds)
+        if df_ladder:
+            _add_df_ladder(imds, kshift, r2, Hr2, eom.max_memory)
         for kj in range(nkpts):
             for ka in range(nkpts):
                 kb = kconserv[kshift, ka, kj]
-                Hr2[kj, ka] -= einsum('lj,lab->jab', imds.Loo[kj], r2[kj, ka])
-                Hr2[kj, ka] += einsum('ac,jcb->jab', imds.Lvv[ka], r2[kj, ka])
-                Hr2[kj, ka] += einsum('bd,jad->jab', imds.Lvv[kb], r2[kj, ka])
+                Hr2[kj, ka] -= einsum('lj,slab->sjab', imds.Loo[kj], r2[kj, ka])
+                Hr2[kj, ka] += einsum('ac,sjcb->sjab', imds.Lvv[ka], r2[kj, ka])
+                Hr2[kj, ka] += einsum('bd,sjad->sjab', imds.Lvv[kb], r2[kj, ka])
                 for kd in range(nkpts):
-                    kc = kconserv[ka, kd, kb]
-                    Wvvvv = imds.get_Wvvvv(ka, kb, kc)
-                    Hr2[kj, ka] += einsum('abcd,jcd->jab', Wvvvv, r2[kj, kc])
+                    if not df_ladder:
+                        kc = kconserv[ka, kd, kb]
+                        Wvvvv = imds.get_Wvvvv(ka, kb, kc).reshape(nvir**2, nvir**2)
+                        trials = r2[kj, kc].reshape(len(vectors) * nocc, nvir**2)
+                        Hr2[kj, ka] += (trials @ Wvvvv.T).reshape(r2[kj, kc].shape)
                     kl = kconserv[kd, kb, kj]
-                    Hr2[kj, ka] += 2. * einsum('lbdj,lad->jab', imds.Wovvo[kl, kb, kd], r2[kl, ka])
+                    Hr2[kj, ka] += 2. * einsum('lbdj,slad->sjab', imds.Wovvo[kl, kb, kd], r2[kl, ka])
                     # imds.Wvovo[kb,kl,kd,kj] <= imds.Wovov[kl,kb,kj,kd].transpose(1,0,3,2)
-                    Hr2[kj, ka] += -einsum('bldj,lad->jab', imds.Wovov[kl, kb, kj].transpose(1, 0, 3, 2),
+                    Hr2[kj, ka] += -einsum('bldj,slad->sjab', imds.Wovov[kl, kb, kj].transpose(1, 0, 3, 2),
                                            r2[kl, ka])
                     # imds.Wvoov[kb,kl,kj,kd] <= imds.Wovvo[kl,kb,kd,kj].transpose(1,0,3,2)
-                    Hr2[kj, ka] += -einsum('bljd,lda->jab', imds.Wovvo[kl, kb, kd].transpose(1, 0, 3, 2),
+                    Hr2[kj, ka] += -einsum('bljd,slda->sjab', imds.Wovvo[kl, kb, kd].transpose(1, 0, 3, 2),
                                            r2[kl, kd])
                     kl = kconserv[kd, ka, kj]
                     # imds.Wvovo[ka,kl,kd,kj] <= imds.Wovov[kl,ka,kj,kd].transpose(1,0,3,2)
-                    Hr2[kj, ka] += -einsum('aldj,ldb->jab', imds.Wovov[kl, ka, kj].transpose(1, 0, 3, 2),
+                    Hr2[kj, ka] += -einsum('aldj,sldb->sjab', imds.Wovov[kl, ka, kj].transpose(1, 0, 3, 2),
                                            r2[kl, kd])
-        tmp = (2. * einsum('xyklcd,xylcd->k', imds.Woovv[kshift, :, :], r2[:, :])
-                  - einsum('xylkcd,xylcd->k', imds.Woovv[:, kshift, :], r2[:, :]))
-        Hr2[:, :] += -einsum('k,xykjab->xyjab', tmp, t2[kshift, :, :])
+        tmp = (2. * einsum('xyklcd,xyslcd->sk', imds.Woovv[kshift], r2)
+               - einsum('xylkcd,xyslcd->sk', imds.Woovv[:, kshift], r2))
+        Hr2 -= einsum('sk,xykjab->xysjab', tmp, t2[kshift])
 
-    return eom.mask_frozen(eom.amplitudes_to_vector(Hr1, Hr2, kshift), kshift, const=0.0)
+    return [eom.mask_frozen(eom.amplitudes_to_vector(r1_out, r2_out, kshift), kshift, const=0.0)
+            for r1_out, r2_out in zip(Hr1, np.moveaxis(Hr2, 2, 0))]
 
 
 def leaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
@@ -536,6 +618,9 @@ def leaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
         Hr2[kl, kc] += np.einsum('a,alcd->lcd', r1, SWvovv)
 
     # 2p1h-2p1h block
+    df_ladder = _uses_df_ladder(imds)
+    if df_ladder:
+        _add_df_ladder(imds, kshift, r2[:, :, None], Hr2[:, :, None], eom.max_memory, left=True)
     for kl, kc in itertools.product(range(nkpts), repeat=2):
         kd = kconserv[kl, kc, kshift]
         Hr2[kl, kc] += lib.einsum('lad,ac->lcd', r2[kl, kc], imds.Lvv[kc])
@@ -551,9 +636,10 @@ def leaccsd_matvec(eom, vector, kshift, imds=None, diag=None):
             Hr2[kl, kc] += -lib.einsum('lbjc,jbd->lcd', imds.Wovov[kl, kb, kj], r2[kj, kb])
             Hr2[kl, kc] += -lib.einsum('lbcj,jdb->lcd', imds.Wovvo[kl, kb, kc], r2[kj, kd])
 
-            ka = kconserv[kc, kb, kd]
-            Wvvvv = imds.get_Wvvvv(ka, kb, kc)
-            Hr2[kl, kc] += lib.einsum('lab,abcd->lcd', r2[kl, ka], Wvvvv)
+            if not df_ladder:
+                ka = kconserv[kc, kb, kd]
+                Wvvvv = imds.get_Wvvvv(ka, kb, kc)
+                Hr2[kl, kc] += lib.einsum('lab,abcd->lcd', r2[kl, ka], Wvvvv)
 
     tmp = np.zeros((nocc),dtype=t1.dtype)
     for ki, kc in itertools.product(range(nkpts), repeat=2):
@@ -590,6 +676,7 @@ def eaccsd_diag(eom, kshift, imds=None, diag=None):
                 Hr2[kj, ka] += fvv[ka].diagonal()[None, :, None]
                 Hr2[kj, ka] += fvv[kb].diagonal()
     else:
+        df_ladder = _uses_df_ladder(imds)
         for kj in range(nkpts):
             for ka in range(nkpts):
                 kb = kconserv[kshift, ka, kj]
@@ -597,8 +684,11 @@ def eaccsd_diag(eom, kshift, imds=None, diag=None):
                 Hr2[kj, ka] += imds.Lvv[ka].diagonal()[None, :, None]
                 Hr2[kj, ka] += imds.Lvv[kb].diagonal()
 
-                Wvvvv = imds.get_Wvvvv(ka, kb, ka)
-                Hr2[kj, ka] += np.einsum('abab->ab', Wvvvv)
+                if df_ladder:
+                    Hr2[kj, ka] += _df_ladder_diag(imds, ka, kb)
+                else:
+                    Wvvvv = imds.get_Wvvvv(ka, kb, ka)
+                    Hr2[kj, ka] += np.einsum('abab->ab', Wvvvv)
 
                 Hr2[kj, ka] -= np.einsum('jbjb->jb', imds.Wovov[kj, kb, kj])[:, None, :]
                 Wovvo = np.einsum('jbbj->jb', imds.Wovvo[kj, kb, kb])
@@ -780,6 +870,30 @@ class EOMEA(eom_kgccsd.EOMEA):
     get_diag = eaccsd_diag
     ccsd_star_contract = eaccsd_star_contract
     mask_frozen = eom_kgccsd.mask_frozen_ea
+
+    def gen_matvec(self, kshift, imds=None, left=False, **kwargs):
+        if left or getattr(self.matvec, '__func__', None) is not eaccsd_matvec:
+            return super().gen_matvec(kshift, imds, left=left, **kwargs)
+        if imds is None:
+            imds = self.make_imds()
+        diag = self.get_diag(kshift, imds)
+
+        def matvec(xs):
+            out = []
+            for dtype, group in itertools.groupby(xs, key=lambda x: x.dtype):
+                vectors = list(group)
+                batch_size = len(vectors)
+                if batch_size > 1:
+                    itemsize = np.result_type(dtype, diag.dtype, imds.Wvvvo.dtype).itemsize
+                    # Packed trial vectors, their images, and a contraction workspace.
+                    size = (3 * self.vector_size() + self.nkpts * self.nocc) * itemsize
+                    available = (self.max_memory - lib.current_memory()[0]) * 1e6
+                    batch_size = max(1, int(min(batch_size, available / size)))
+                for i0, i1 in lib.prange(0, len(vectors), batch_size):
+                    out.extend(_eaccsd_matvec(self, vectors[i0:i1], kshift, imds, diag))
+            return out
+
+        return matvec, diag
 
     @property
     def nkpts(self):
@@ -1526,19 +1640,22 @@ class _IMDS:
 
         log.timer('EOM-CCSD shared one-electron intermediates', *cput0)
 
+    def _shared_2e_buffers(self):
+        nkpts, nocc, nvir = self.t1.shape
+        ovov_shape = (nkpts, nkpts, nkpts, nocc, nvir, nocc, nvir)
+        ovvo_shape = (nkpts, nkpts, nkpts, nocc, nvir, nvir, nocc)
+        if self._fimd is None:
+            return np.empty(ovov_shape, dtype=self.t1.dtype), np.empty(ovvo_shape, dtype=self.t1.dtype)
+        return (self._fimd.create_dataset('ovov', ovov_shape, dtype=self.t1.dtype),
+                self._fimd.create_dataset('ovvo', ovvo_shape, dtype=self.t1.dtype))
+
     def _make_shared_2e(self):
         cput0 = (logger.process_clock(), logger.perf_counter())
         log = logger.Logger(self.stdout, self.verbose)
 
         t1, t2, eris = self.t1, self.t2, self.eris
         kconserv = self.kconserv
-
-        if self._fimd is not None:
-            nkpts, nocc, nvir = t1.shape
-            ovov_dest = self._fimd.create_dataset('ovov', (nkpts, nkpts, nkpts, nocc, nvir, nocc, nvir), t1.dtype.char)
-            ovvo_dest = self._fimd.create_dataset('ovvo', (nkpts, nkpts, nkpts, nocc, nvir, nvir, nocc), t1.dtype.char)
-        else:
-            ovov_dest = ovvo_dest = None
+        ovov_dest, ovvo_dest = self._shared_2e_buffers()
 
         # 2 virtuals
         self.Wovov = imd.Wovov(t1, t2, eris, kconserv, ovov_dest)
@@ -1594,9 +1711,9 @@ class _IMDS:
 
     def make_ea(self, ea_partition=None):
         self._make_shared_1e()
-        if self._made_shared_2e is False and ea_partition != 'mp':
-            self._make_shared_2e()
-            self._made_shared_2e = True
+        shared_out = None
+        if not self._made_shared_2e and ea_partition != 'mp':
+            shared_out = self._shared_2e_buffers()
 
         cput0 = (logger.process_clock(), logger.perf_counter())
         log = logger.Logger(self.stdout, self.verbose)
@@ -1604,25 +1721,27 @@ class _IMDS:
         t1, t2, eris = self.t1, self.t2, self.eris
         kconserv = self.kconserv
 
+        vovv_dest = vvvo_dest = None
         if self._fimd is not None:
             nkpts, nocc, nvir = t1.shape
             vovv_dest = self._fimd.create_dataset('vovv', (nkpts, nkpts, nkpts, nvir, nocc, nvir, nvir), t1.dtype.char)
             vvvo_dest = self._fimd.create_dataset('vvvo', (nkpts, nkpts, nkpts, nvir, nvir, nvir, nocc), t1.dtype.char)
-            if eris.vvvv is not None:
-                vvvv_dest = self._fimd.create_dataset('vvvv', (nkpts, nkpts, nkpts, nvir, nvir, nvir, nvir), t1.dtype.char)
-        else:
-            vovv_dest = vvvo_dest = vvvv_dest = None
 
-        # 3 or 4 virtuals
         self.Wvovv = imd.Wvovv(t1, t2, eris, kconserv, vovv_dest)
-        if ea_partition == 'mp' and np.all(t1 == 0):
-            self.Wvvvo = imd.Wvvvo(t1, t2, eris, kconserv, vvvo_dest)
-        else:
-            if eris.vvvv is None:
-                self.Wvvvv = None
-            else:
-                self.Wvvvv = imd.Wvvvv(t1, t2, eris, kconserv, vvvv_dest)
-            self.Wvvvo = imd.Wvvvo(t1, t2, eris, kconserv, self.Wvvvv, vvvo_dest)
+        wvvvv = None
+        if ea_partition != 'mp' or np.any(t1 != 0):
+            if eris.vvvv is not None:
+                vvvv_dest = None
+                if self._fimd is not None:
+                    vvvv_dest = self._fimd.create_dataset('vvvv', eris.vvvv.shape, t1.dtype.char)
+                wvvvv = imd.Wvvvv(t1, t2, eris, kconserv, vvvv_dest)
+            self.Wvvvv = wvvvv
+        self.Wvvvo = imd.Wvvvo(t1, t2, eris, kconserv, wvvvv, vvvo_dest,
+                              Fov=self.Fov, shared_out=shared_out)
+        if shared_out is not None:
+            self.Wovov, self.Wovvo = shared_out
+            self.Woovv = eris.oovv
+            self._made_shared_2e = True
         self.made_ea_imds = True
         log.timer('EOM-CCSD EA intermediates', *cput0)
 

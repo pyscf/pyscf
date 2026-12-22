@@ -285,8 +285,7 @@ class KnownValues(unittest.TestCase):
         # Three clusters of eigenvalues and right-hand sides of very
         # different norms: the trial vectors of the shared subspace are
         # linearly dependent, and the projected system of the per-root
-        # fallback can be singular to working precision.  These roots are
-        # then solved one by one.
+        # fallback can be singular to working precision.
         tol = 1e-9
         lindep = max(tol**2, numpy.finfo(float).eps)
         rng = numpy.random.default_rng(12)
@@ -316,6 +315,25 @@ class KnownValues(unittest.TestCase):
         c = linalg_helper.krylov(aop, b, x0=x0, tol=tol, lindep=lindep, verbose=0)
         residual = numpy.linalg.norm(aop(c) + c - b, axis=1).max()
         self.assertLess(residual, tol)
+
+    def test_per_rhs_refine_repeated_trial_vector(self):
+        # In krylov the shared subspace is QR-orthogonalized, and the repeated
+        # direction comes from a stalled root's extension vectors.  Passing e1
+        # twice in xs gives the same singular projected matrix directly.
+        # (1 + a) keeps span(e1, e2, e3) invariant and b lies in it, so the
+        # exact solution is (-0.2, 0.4, 0.5, 0).
+        a = numpy.array([[1., 1, 0, 0], [1, 2, 0, 0], [0, 0, 3, 0], [0, 0, 0, 1]])
+        b = numpy.array([[0., 1, 2, 0]])
+        e1, e2 = numpy.eye(4)[:2]
+        xs = [e1, e1.copy(), e2]
+        ax = [a.dot(v) for v in xs]
+        g = numpy.array(xs).dot(b[0])[:,None]
+        aop = lambda x: numpy.atleast_2d(x).dot(a.T)
+        x = linalg_helper._per_rhs_refine(
+            aop, b, xs, ax, [1., 1, 1], numpy.zeros((3, 1)), g, tol=1e-10,
+            lindep=1e-14, max_cycle=30, dot=numpy.dot, hermi=False,
+            max_memory=4000, verbose=0, restart=1)
+        self.assertAlmostEqual(abs(x[0] - [-.2, .4, .5, 0]).max(), 0, 12)
 
     def test_dgeev(self):
         numpy.random.seed(12)

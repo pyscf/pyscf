@@ -920,28 +920,6 @@ void MPICCsd_t_contract(double *e_tot, double *mo_energy, double *t1T,
  *
  *****************************************************************************/
 
-size_t _CCsd_t_gen_jobs_full(CacheJob *jobs, int nocc, int nvir,
-                             int *slices)
-{
-        const int a0 = slices[0];
-        const int a1 = slices[1];
-        const int b0 = slices[2];
-        const int b1 = slices[3];
-        const int c0 = slices[4];
-        const int c1 = slices[5];
-        size_t m, a, b, c;
-
-        m = 0;
-        for (a = a0; a < a1; a++) {
-        for (b = b0; b < b1; b++) {
-        for (c = c0; c < c1; c++, m++) {
-                jobs[m].a = a;
-                jobs[m].b = b;
-                jobs[m].c = c;
-        } } }
-        return m;
-}
-
 static void CCzget_wv(double complex *w, double complex *v, double complex *cache,
                       double complex *fvohalf, double complex *vooo,
                       double complex *vv_op, double complex *vv_op2,
@@ -983,7 +961,7 @@ static void CCzget_wv(double complex *w, double complex *v, double complex *cach
 
 static void zcontract6_t3T(int nocc, int nvir, int a, int b, int c,
                            int *mo_offset, double complex *t3Tw,
-                           double complex *t3Tv, double *mo_energy,
+                           double complex *t3Tv,
                            double complex *t1T, double complex *fvo, int *slices,
                            double complex **data_ptrs, double complex *cache1,
                            int *permute_idx)
@@ -1048,8 +1026,7 @@ static void zcontract6_t3T(int nocc, int nvir, int a, int b, int c,
         double complex *w0 = v0 + nooo;
         double complex *z0 = w0 + nooo;
         double complex *wtmp = z0;
-        int i, j, k, n;
-        int offset;
+        int i;
 
         for (i = 0; i < nooo; i++) {
                 w0[i] = 0;
@@ -1080,68 +1057,70 @@ static void zcontract6_t3T(int nocc, int nvir, int a, int b, int c,
         CCzget_wv(w0, v0, wtmp, fvo_a, vooo_cj, vvop_cb, vvop_bc, t1T_a, t2T_aj, t2T_ab, t2T_bc,
                   nocc, nvir, c, b, a, c0, b0, a0, idx5, (ka==ki));
 
-        offset = (((a-a0)*db + b-b0)*dc + c-c0)*nooo;
-        for (n = 0, i = 0; i < nocc; i++) {
-        for (j = 0; j < nocc; j++) {
-        for (k = 0; k < nocc; k++, n++) {
-            //div = 1. / (mo_energy[i+ki*nmo] + mo_energy[j+kj*nmo] + mo_energy[k+kk*nmo] - abc);
-            t3Tw[offset + n] = w0[n];
-            t3Tv[offset + n] = v0[n];
-        } } }
-
+        size_t offset = (((size_t)(a-a0)*db + b-b0)*dc + c-c0)*nooo;
+        for (i = 0; i < nooo; i++) {
+                t3Tw[offset + i] = w0[i];
+                t3Tv[offset + i] = v0[i];
+        }
 }
 
-void CCsd_zcontract_t3T(double complex *t3Tw, double complex *t3Tv, double *mo_energy,
-                        double complex *t1T, double complex *fvo, int nocc, int nvir, int nkpts,
-                        int *mo_offset, int *slices, double complex **data_ptrs)
+void CCsd_zcontract_t3T_batch(double complex *t3Tw, double complex *t3Tv,
+                              double complex *t1T, double complex *fvo,
+                              int nocc, int nvir, int nkpts, int *mo_offset,
+                              int *slices, double complex **data_ptrs, int ntriples)
 {
-        const int a0 = slices[0];
-        const int a1 = slices[1];
-        const int b0 = slices[2];
-        const int b1 = slices[3];
-        const int c0 = slices[4];
-        const int c1 = slices[5];
-        int da = a1 - a0;
-        int db = b1 - b0;
-        int dc = c1 - c0;
-        CacheJob *jobs = malloc(sizeof(CacheJob) * da*db*dc);
-        size_t njobs = _CCsd_t_gen_jobs_full(jobs, nocc, nvir, slices);
-
-        int *permute_idx = malloc(sizeof(int) * nocc*nocc*nocc * 6);
-        _make_permute_indices(permute_idx, nocc);
-
-        FILE *err_fp = stderr;
-#pragma omp parallel default(none) \
-        shared(njobs, nocc, nvir, nkpts, t3Tw, t3Tv, mo_offset, mo_energy, t1T, fvo, jobs, slices, \
-               data_ptrs, permute_idx, err_fp)
-{
-        int a, b, c;
-        size_t k;
-        complex double *cache1 = malloc(sizeof(double complex) * (nocc*nocc*nocc*3+2));
-        if (cache1 == NULL) {
-                fprintf(err_fp, "malloc(%zu) failed in CCsd_zcontract_t3T\n",
-                        sizeof(double complex) * nocc*nocc*nocc*3);
+        size_t da = slices[1] - slices[0];
+        size_t db = slices[3] - slices[2];
+        size_t dc = slices[5] - slices[4];
+        size_t njobs = da * db * dc;
+        size_t nooo = (size_t)nocc * nocc * nocc;
+        size_t stride = njobs * nooo;
+        size_t nov = (size_t)nkpts * nvir * nocc;
+        int *permute_idx = malloc(sizeof(int) * nooo * 6);
+        double complex *t1Thalf = malloc(sizeof(double complex) * nov * 2);
+        if (permute_idx == NULL || t1Thalf == NULL) {
+                fprintf(stderr, "Failed to allocate periodic CCSD(T) buffers\n");
                 exit(1);
         }
-        complex double *t1Thalf = malloc(sizeof(double complex) * nkpts*nvir*nocc*2);
-        complex double *fvohalf = t1Thalf + nkpts*nvir*nocc;
-        for (k = 0; k < nkpts*nvir*nocc; k++) {
+        double complex *fvohalf = t1Thalf + nov;
+        _make_permute_indices(permute_idx, nocc);
+        for (size_t k = 0; k < nov; k++) {
                 t1Thalf[k] = t1T[k] * .5;
                 fvohalf[k] = fvo[k] * .5;
         }
-#pragma omp for schedule (dynamic, 4)
-        for (k = 0; k < njobs; k++) {
-                a = jobs[k].a;
-                b = jobs[k].b;
-                c = jobs[k].c;
-                zcontract6_t3T(nocc, nvir, a, b, c, mo_offset, t3Tw, t3Tv, mo_energy, t1Thalf,
-                               fvohalf, slices, data_ptrs, cache1,
-                               permute_idx);
+
+        FILE *err_fp = stderr;
+#pragma omp parallel default(none) \
+        shared(njobs, ntriples, db, dc, nooo, stride, nocc, nvir, t3Tw, t3Tv, mo_offset, \
+               t1Thalf, fvohalf, slices, data_ptrs, permute_idx, err_fp)
+{
+        double complex *cache = malloc(sizeof(double complex) * (nooo * 3 + 2));
+        if (cache == NULL) {
+                fprintf(err_fp, "Failed to allocate the periodic CCSD(T) thread buffer\n");
+                exit(1);
         }
-        free(t1Thalf);
-        free(cache1);
+#pragma omp for schedule(dynamic, 4)
+        for (size_t job = 0; job < njobs * ntriples; job++) {
+                size_t triple = job / njobs;
+                size_t abc = job % njobs;
+                int a = slices[0] + abc / (db * dc);
+                int b = slices[2] + abc / dc % db;
+                int c = slices[4] + abc % dc;
+                zcontract6_t3T(nocc, nvir, a, b, c, mo_offset + 6*triple,
+                               t3Tw + stride*triple, t3Tv + stride*triple,
+                               t1Thalf, fvohalf, slices, data_ptrs + 24*triple,
+                               cache, permute_idx);
+        }
+        free(cache);
 }
-        free(jobs);
+        free(t1Thalf);
         free(permute_idx);
 }
 
+void CCsd_zcontract_t3T(double complex *t3Tw, double complex *t3Tv, double *mo_energy,
+                       double complex *t1T, double complex *fvo, int nocc, int nvir, int nkpts,
+                       int *mo_offset, int *slices, double complex **data_ptrs)
+{
+        CCsd_zcontract_t3T_batch(t3Tw, t3Tv, t1T, fvo, nocc, nvir, nkpts,
+                                mo_offset, slices, data_ptrs, 1);
+}

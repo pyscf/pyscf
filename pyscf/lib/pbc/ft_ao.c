@@ -33,13 +33,13 @@
 #define OF_CMPLX        2
 #define BLOCK_SIZE      104
 
-typedef int (*FPtrSort)(double *out, double *in, int fill_zero,
-                        int *shls_slice, int *ao_loc, int nkpts, int comp,
-                        int nGv, int ish, int jsh, int grid0, int grid1);
+typedef void (*FPtrSort)(double *out, double *in, int fill_zero,
+                         int *shls_slice, int *ao_loc, int nkpts, int comp,
+                         int nGv, int ish, int jsh, int grid0, int grid1);
 
-typedef int (*FPtrFill)(FPtrIntor intor, FPtr_eval_gz eval_gz, FPtrSort fsort,
-                        double *out, double *buf, int *cell0_shls,
-                        CINTEnvVars *envs_cint, BVKEnvs *envs_bvk);
+typedef void (*FPtrFill)(FPtrIntor intor, FPtr_eval_gz eval_gz, FPtrSort fsort,
+                         double *out, double *buf, int *cell0_shls,
+                         CINTEnvVars *envs_cint, BVKEnvs *envs_bvk);
 
 void PBCminimal_CINTEnvVars(CINTEnvVars *envs, int *atm, int natm, int *bas, int nbas, double *env,
                             CINTOpt *cintopt);

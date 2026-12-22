@@ -119,9 +119,9 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(p[2], 0.00000284749466, 6)
 
         dm1_exc = np.array(myadcipcvs.make_rdm1())
-        self.assertAlmostEqual(rdms_test(dm1_exc[0]), 15.956123863826356, 6)
-        self.assertAlmostEqual(rdms_test(dm1_exc[1]), 22.037095256595208, 6)
-        self.assertAlmostEqual(rdms_test(dm1_exc[2]), 22.512529237386634, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[0]), 15.817566035954302, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[1]), 22.037095256594949, 6)
+        self.assertAlmostEqual(rdms_test(dm1_exc[2]), 22.512529237386307, 6)
 
 if __name__ == "__main__":
     print("IP-CVS calculations for different ADC methods for water molecule")

@@ -101,6 +101,20 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(p[2], 1.9267110202392637, 6)
         self.assertAlmostEqual(p[3], 1.8835933626283683, 6)
 
+    def test_dfhf_dfadc3_ea(self):
+        myadc_ea = adc.ADC(mf).density_fit(auxbasis='cc-pvdz-ri')
+        myadc_ea.conv_tol = 1e-12
+        myadc_ea.tol_residual = 1e-6
+        myadc_ea.method = "adc(3)"
+        myadc_ea.method_type = "ea"
+        myadc_ea.approx_trans_moments = False
+
+        e, _, p, _ = myadc_ea.kernel(nroots=1)
+
+        # Reference values from the explicit four-virtual contractions.
+        self.assertAlmostEqual(e[0], 0.1502085675, 6)
+        self.assertAlmostEqual(p[0], 1.8689960318, 6)
+
     def test_hf_dfadc2_ea(self):
 
         mf = scf.RHF(mol).run()
