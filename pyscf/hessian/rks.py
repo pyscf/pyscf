@@ -82,13 +82,14 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
     t1 = log.timer_debug1('contracting int2e_ipip1', *t1)
 
     aoslices = mol.aoslice_by_atom()
-    vxc = _get_vxc_deriv2(hessobj, mo_coeff, mo_occ, max_memory)
+    de2 += _get_exc_deriv2(hessobj, mo_coeff, mo_occ, atmlst, max_memory)
     for i0, ia in enumerate(atmlst):
         shl0, shl1, p0, p1 = aoslices[ia]
+        de2[i0,i0] += numpy.einsum('xypq,pq->xy', veff_diag[:,:,p0:p1], dm0[p0:p1])*2
 
-        shls_slice = (shl0, shl1) + (0, mol.nbas)*3
-        veff = vxc[ia]
         if hybrid and omega != 0:
+            shls_slice = (shl0, shl1) + (0, mol.nbas)*3
+            veff = numpy.zeros((3, 3, nao, nao))
             with mol.with_range_coulomb(omega):
                 vk1, vk2 = rhf_hess._get_jk(mol, 'int2e_ip1ip2', 9, 's1',
                                             ['li->s1kj', dm0[:,p0:p1],  # vk1
@@ -104,14 +105,12 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
             veff -= (alpha-hyb)*.5 * vk1.transpose(0,2,1).reshape(3,3,nao,nao)
             t1 = log.timer_debug1('range-separated int2e_ipvip1 for atom %d'%ia, *t1)
             vk1 = vk2 = None
+            for j0, ja in enumerate(atmlst[:i0+1]):
+                q0, q1 = aoslices[ja][2:]
+                de2[i0,j0] += numpy.einsum('xypq,pq->xy', veff[:,:,q0:q1], dm0[q0:q1])*2
 
-        de2[i0,i0] += numpy.einsum('xypq,pq->xy', veff_diag[:,:,p0:p1], dm0[p0:p1])*2
-        for j0, ja in enumerate(atmlst[:i0+1]):
-            q0, q1 = aoslices[ja][2:]
-            de2[i0,j0] += numpy.einsum('xypq,pq->xy', veff[:,:,q0:q1], dm0[q0:q1])*2
-
-        for j0 in range(i0):
-            de2[j0,i0] = de2[i0,j0].T
+            for j0 in range(i0):
+                de2[j0,i0] = de2[i0,j0].T
 
     if mf.do_nlc():
         de2 += _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory)
@@ -335,7 +334,15 @@ def _d1d2_dot_(vmat, mol, ao1, ao2, mask, ao_loc, dR1_on_bra=True):
                 vmat[d1,d2] += numint._dot_ao_ao(mol, ao1[d2], ao2[d1], mask,
                                                  shls_slice, ao_loc)
 
-def _get_vxc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
+def _get_exc_deriv2(hessobj, mo_coeff, mo_occ, atmlst, max_memory):
+    '''XC contribution to the Hessian blocks d2E/dR_A dR_B for A, B in atmlst,
+    excluding the A == B term that comes from veff_diag.
+
+    Avoids building the (natm,3,3,nao,nao) tensor: the fxc term is contracted
+    in grid space via one BLAS-3 product, and the vxc term accumulates one
+    shared (3,3,nao,nao) ipip matrix using exact LDA (6 vs 9) and MGGA tau
+    (18 vs 27) symmetries with cache-friendly grid blocking.
+    '''
     mol = hessobj.mol
     mf = hessobj.base
     if hessobj.grids is not None:
@@ -345,119 +352,158 @@ def _get_vxc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
     if grids.coords is None:
         grids.build(with_non0tab=True)
 
-    nao, nmo = mo_coeff.shape
+    nao = mo_coeff.shape[0]
     ni = mf._numint
     xctype = ni._xc_type(mf.xc)
+    atmlst = list(atmlst)
+    natm = len(atmlst)
+    de2 = numpy.zeros((natm,natm,3,3))
+    if natm == 0 or xctype not in ('LDA', 'GGA', 'MGGA'):
+        return de2
+
     aoslices = mol.aoslice_by_atom()
     shls_slice = (0, mol.nbas)
     ao_loc = mol.ao_loc_nr()
     dm0 = mf.make_rdm1(mo_coeff, mo_occ)
-
-    vmat = numpy.zeros((mol.natm,3,3,nao,nao))
+    ao_deriv = 1 if xctype == 'LDA' else 2
+    ncomp = {'LDA': 1, 'GGA': 4, 'MGGA': 5}[xctype]
+    blksize = _exc_deriv2_blksize(max_memory, nao, ao_deriv, natm*3, ncomp, 1,
+                                  grids.coords.shape[0])
     ipip = numpy.zeros((3,3,nao,nao))
-    if xctype == 'LDA':
-        ao_deriv = 1
-        for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+    for ao, mask, weight, coords \
+            in ni.block_loop(mol, grids, nao, ao_deriv, max_memory, blksize=blksize):
+        if xctype == 'LDA':
             rho = ni.eval_rho2(mol, ao[0], mo_coeff, mo_occ, mask, xctype)
             vxc, fxc = ni.eval_xc_eff(mf.xc, rho, 2, xctype=xctype)[1:3]
             wv = weight * vxc[0]
-            aow = [numint._scale_ao(ao[i], wv) for i in range(1, 4)]
-            _d1d2_dot_(ipip, mol, aow, ao[1:4], mask, ao_loc, False)
-
-            ao_dm0 = numint._dot_ao_dm(mol, ao[0], dm0, mask, shls_slice, ao_loc)
+            _lda_ipip_dot_(ipip, mol, ao, wv, mask, ao_loc)
             wf = weight * fxc[0,0]
-            for ia in range(mol.natm):
-                p0, p1 = aoslices[ia][2:]
-                # *2 for \nabla|ket> in rho1
-                rho1 = numpy.einsum('xpi,pi->xp', ao[1:,:,p0:p1], ao_dm0[:,p0:p1]) * 2
-                # aow ~ rho1 ~ d/dR1
-                wv = wf * rho1
-                aow = [numint._scale_ao(ao[0], wv[i]) for i in range(3)]
-                _d1d2_dot_(vmat[ia], mol, ao[1:4], aow, mask, ao_loc, False)
-            ao_dm0 = aow = None
-
-        for ia in range(mol.natm):
-            p0, p1 = aoslices[ia][2:]
-            vmat[ia,:,:,:,p0:p1] += ipip[:,:,:,p0:p1]
-
-    elif xctype == 'GGA':
-        ao_deriv = 2
-        for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
-            rho = ni.eval_rho2(mol, ao[:4], mo_coeff, mo_occ, mask, xctype)
+            rho = vxc = fxc = wv = None
+            ao_dm0 = numint._dot_ao_dm(mol, ao[0], dm0, mask, shls_slice, ao_loc)
+        else:
+            ao_rho = ao[:4] if xctype == 'GGA' else ao[:10]
+            rho = ni.eval_rho2(mol, ao_rho, mo_coeff, mo_occ, mask, xctype)
             vxc, fxc = ni.eval_xc_eff(mf.xc, rho, 2, xctype=xctype)[1:3]
             wv = weight * vxc
             wv[0] *= .5
             aow = rks_grad._make_dR_dao_w(ao, wv)
             _d1d2_dot_(ipip, mol, aow, ao[1:4], mask, ao_loc, False)
+            aow = None
+            if xctype == 'MGGA':
+                _tau_ipip_dot_(ipip, mol, ao, wv[4]*.25, mask, ao_loc)
+            # Scale fxc in-place and release vxc/aow before building ao_dm0 and rho1
+            fxc *= weight
+            wf = fxc
+            rho = vxc = fxc = wv = None
+            ao_dm0 = [numint._dot_ao_dm(mol, ao[i], dm0, mask, shls_slice, ao_loc)
+                      for i in range(4)]
+        rho1 = numpy.empty((natm, 3, ncomp, ao.shape[1]))
+        _fill_dR_rho1_atoms_(rho1, ao, ao_dm0, atmlst, aoslices, xctype)
+        ao_dm0 = None
+        _contract_rho1_fxc_rho1_(de2, rho1.reshape(natm*3, ncomp, -1), wf)
+        rho1 = wf = None
 
-            ao_dm0 = [numint._dot_ao_dm(mol, ao[i], dm0, mask, shls_slice, ao_loc) for i in range(4)]
-            wf = weight * fxc
-            for ia in range(mol.natm):
-                dR_rho1 = _make_dR_rho1(ao, ao_dm0, ia, aoslices, xctype)
-                wv = numpy.einsum('xyg,sxg->syg', wf, dR_rho1)
-                wv[:,0] *= .5
-                for i in range(3):
-                    aow = rks_grad._make_dR_dao_w(ao, wv[i])
-                    rks_grad._d1_dot_(vmat[ia,i], mol, aow, ao[0], mask, ao_loc, True)
+    _contract_ipip_dm_(de2, [ipip], [dm0], atmlst, aoslices, xctype != 'LDA')
+    return de2
 
-                aow = [numint._scale_ao(ao[:4], wv[i,:4]) for i in range(3)]
-                _d1d2_dot_(vmat[ia], mol, ao[1:4], aow, mask, ao_loc, False)
-            ao_dm0 = aow = None
+def _exc_deriv2_blksize(max_memory, nao, ao_deriv, n3, ncomp, nspin, ngrids,
+                        max_blk=4096):
+    '''Grid block size (multiple of BLKSIZE) keeping per-block working set
+    strictly within max_memory and L3-cache-friendly (capped at max_blk).'''
+    from pyscf.dft.gen_grid import BLKSIZE
+    avail_bytes = max(1e6, max_memory * 1e6 - 9 * nspin * nao * nao * 8)
+    ao_comp = 4 if ao_deriv == 1 else 10
+    # Account for the largest live phase per grid point; cap block size at max_blk
+    # so per-block temporaries stay L3-cache-friendly instead of spiking RAM.
+    fxc_pg = (nspin * ncomp) ** 2
+    aow_pg = (6 if ncomp == 5 else 3) * nao
+    ao_dm_pg = (1 if ao_deriv == 1 else 4) * nao
+    rho1_pg = n3 * nspin * ncomp
+    peak_pg = (ao_comp + 1) * nao + fxc_pg + max(aow_pg, ao_dm_pg + rho1_pg, 2 * rho1_pg)
+    nblk = int(avail_bytes / (peak_pg * 8 * BLKSIZE))
+    max_nblk = min(ngrids // BLKSIZE + 1, max_blk // BLKSIZE)
+    return max(4, min(nblk, max_nblk)) * BLKSIZE
 
-        for ia in range(mol.natm):
+def _lda_ipip_dot_(ipip, mol, ao, wv, mask, ao_loc):
+    '''LDA ipip using exact (d1,q)<->(d2,p) symmetry (6 vs 9 DGEMMs).'''
+    shls_slice = (0, mol.nbas)
+    aow = [numint._scale_ao(ao[i], wv) for i in range(1, 4)]
+    # Only the lower triangle (d2 <= d1) is needed because ipip[d2, d1] == ipip[d1, d2].T
+    for d1 in range(3):
+        for d2 in range(d1 + 1):
+            tmp = numint._dot_ao_ao(mol, aow[d2], ao[1 + d1], mask, shls_slice, ao_loc)
+            ipip[d1, d2] += tmp
+            if d1 != d2:
+                ipip[d2, d1] += tmp.T
+
+def _tau_ipip_dot_(ipip, mol, ao, wv_tau, mask, ao_loc):
+    '''tau part of ipip for meta-GGA using exact (d1,q)<->(d2,p) symmetry
+    (18 vs 27 DGEMMs). Relies on ipip + ipip.transpose(1,0,3,2) in
+    _contract_ipip_dm_.'''
+    shls_slice = (0, mol.nbas)
+    aow = [numint._scale_ao(ao[i], wv_tau) for i in range(4, 10)]
+    rows_aow = ((aow[0], aow[1], aow[2]),
+                (aow[1], aow[3], aow[4]),
+                (aow[2], aow[4], aow[5]))
+    rows_ao = ((ao[XX], ao[XY], ao[XZ]),
+               (ao[YX], ao[YY], ao[YZ]),
+               (ao[ZX], ao[ZY], ao[ZZ]))
+    for d1 in range(3):
+        for d2 in range(d1 + 1):
+            tmp = numint._dot_ao_ao(mol, rows_aow[0][d2], rows_ao[0][d1], mask, shls_slice, ao_loc)
+            tmp += numint._dot_ao_ao(mol, rows_aow[1][d2], rows_ao[1][d1], mask, shls_slice, ao_loc)
+            tmp += numint._dot_ao_ao(mol, rows_aow[2][d2], rows_ao[2][d1], mask, shls_slice, ao_loc)
+            # Off-diagonal *2 accounts for the skipped (d2, d1) entry once ipip + ipip.T is formed
+            ipip[d1, d2] += tmp if d1 == d2 else tmp * 2.0
+
+def _fill_dR_rho1_atoms_(out_4d, ao, ao_dm0, atmlst, aoslices, xctype):
+    '''Fill density response rho1 in-place into 4D view (natm, 3, ncomp, ngrids).'''
+    if xctype == 'LDA':
+        for i0, ia in enumerate(atmlst):
             p0, p1 = aoslices[ia][2:]
-            vmat[ia,:,:,:,p0:p1] += ipip[:,:,:,p0:p1]
-            vmat[ia,:,:,:,p0:p1] += ipip[:,:,p0:p1].transpose(1,0,3,2)
+            # *2 for \nabla|ket> in rho1
+            out_4d[i0, :, 0] = numpy.einsum('xpi,pi->xp', ao[1:4, :, p0:p1], ao_dm0[:, p0:p1]) * 2
+    else:
+        for i0, ia in enumerate(atmlst):
+            out_4d[i0] = _make_dR_rho1(ao, ao_dm0, ia, aoslices, xctype)
 
-    elif xctype == 'MGGA':
-        XX, XY, XZ = 4, 5, 6
-        YX, YY, YZ = 5, 7, 8
-        ZX, ZY, ZZ = 6, 8, 9
-        ao_deriv = 2
-        for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
-            rho = ni.eval_rho2(mol, ao[:10], mo_coeff, mo_occ, mask, xctype)
-            vxc, fxc = ni.eval_xc_eff(mf.xc, rho, 2, xctype=xctype)[1:3]
-            wv = weight * vxc
-            wv[0] *= .5
-            wv[4] *= .25
-            aow = rks_grad._make_dR_dao_w(ao, wv)
-            _d1d2_dot_(ipip, mol, aow, ao[1:4], mask, ao_loc, False)
+def _contract_rho1_fxc_rho1_(de2, rho1, wf):
+    '''de2[A,B,x,y] += sum_g rho1[Ax](g) fxc(g) rho1[By](g), as one matrix product'''
+    n3, ncomp, ngrids = rho1.shape
+    if ncomp == 1:
+        wf_rho1 = rho1 * wf
+    else:
+        wf_rho1 = numpy.einsum('xyg,sxg->syg', wf, rho1)
+    e2 = lib.ddot(rho1.reshape(n3,-1), wf_rho1.reshape(n3,-1).T)
+    natm = n3 // 3
+    de2 += e2.reshape(natm,3,natm,3).transpose(0,2,1,3)
 
-            aow = [numint._scale_ao(ao[i], wv[4]) for i in range(4, 10)]
-            _d1d2_dot_(ipip, mol, [aow[0], aow[1], aow[2]], [ao[XX], ao[XY], ao[XZ]], mask, ao_loc, False)
-            _d1d2_dot_(ipip, mol, [aow[1], aow[3], aow[4]], [ao[YX], ao[YY], ao[YZ]], mask, ao_loc, False)
-            _d1d2_dot_(ipip, mol, [aow[2], aow[4], aow[5]], [ao[ZX], ao[ZY], ao[ZZ]], mask, ao_loc, False)
-
-            ao_dm0 = [numint._dot_ao_dm(mol, ao[i], dm0, mask, shls_slice, ao_loc) for i in range(4)]
-            wf = weight * fxc
-            for ia in range(mol.natm):
-                dR_rho1 = _make_dR_rho1(ao, ao_dm0, ia, aoslices, xctype)
-                wv = numpy.einsum('xyg,sxg->syg', wf, dR_rho1)
-                wv[:,0] *= .5
-                wv[:,4] *= .5  # for the factor 1/2 in tau
-                for i in range(3):
-                    aow = rks_grad._make_dR_dao_w(ao, wv[i])
-                    rks_grad._d1_dot_(vmat[ia,i], mol, aow, ao[0], mask, ao_loc, True)
-
-                aow = [numint._scale_ao(ao[:4], wv[i,:4]) for i in range(3)]
-                _d1d2_dot_(vmat[ia], mol, ao[1:4], aow, mask, ao_loc, False)
-
-                aow = [numint._scale_ao(ao[1], wv[i,4]) for i in range(3)]
-                _d1d2_dot_(vmat[ia], mol, [ao[XX], ao[XY], ao[XZ]], aow, mask, ao_loc, False)
-                aow = [numint._scale_ao(ao[2], wv[i,4]) for i in range(3)]
-                _d1d2_dot_(vmat[ia], mol, [ao[YX], ao[YY], ao[YZ]], aow, mask, ao_loc, False)
-                aow = [numint._scale_ao(ao[3], wv[i,4]) for i in range(3)]
-                _d1d2_dot_(vmat[ia], mol, [ao[ZX], ao[ZY], ao[ZZ]], aow, mask, ao_loc, False)
-
-        for ia in range(mol.natm):
-            p0, p1 = aoslices[ia][2:]
-            vmat[ia,:,:,:,p0:p1] += ipip[:,:,:,p0:p1]
-            vmat[ia,:,:,:,p0:p1] += ipip[:,:,p0:p1].transpose(1,0,3,2)
-
-    return vmat
+def _contract_ipip_dm_(de2, ipips, dms, atmlst, aoslices, sym_ipip):
+    '''vxc part: contract ipip with the dm0 block of each atom pair without
+    allocating a duplicate (3,3,nao,nao) copy, and symmetrize de2.'''
+    if sym_ipip:
+        # Add ipip.transpose(1,0,3,2) in-place per (d1, d2) pair to avoid a second (3,3,nao,nao) copy
+        for ip in ipips:
+            for d1 in range(3):
+                ip[d1, d1] += ip[d1, d1].T
+                for d2 in range(d1):
+                    tmp = ip[d1, d2] + ip[d2, d1].T
+                    ip[d1, d2] = tmp
+                    ip[d2, d1] = tmp.T
+    for i0, ia in enumerate(atmlst):
+        p0, p1 = aoslices[ia][2:]
+        for j0, ja in enumerate(atmlst[:i0+1]):
+            q0, q1 = aoslices[ja][2:]
+            e2 = 0
+            for ip, dm in zip(ipips, dms):
+                e2 += numpy.einsum('xyqp,qp->xy', ip[:,:,q0:q1,p0:p1], dm[q0:q1,p0:p1]) * 2
+            de2[i0,j0] += e2
+            if j0 < i0:
+                de2[j0,i0] += e2.T
+    for i0 in range(len(atmlst)):
+        de2[i0,i0] = 0.5 * (de2[i0,i0] + de2[i0,i0].T)
+        for j0 in range(i0):
+            de2[j0,i0] = de2[i0,j0].T
 
 def _get_enlc_deriv2_numerical(hessobj, mo_coeff, mo_occ, max_memory):
     """

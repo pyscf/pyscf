@@ -129,6 +129,44 @@ class KnownValues(unittest.TestCase):
         h1 = df_hess.kernel()
         self.assertAlmostEqual(abs(href - h1).max(), 0, 4)
 
+    def test_df_rks_partial_atmlst(self):
+        atmlst = [2, 0]
+        for xc in ('pbe', 'm06l'):
+            mf = mol.RKS(xc=xc).density_fit()
+            mf.grids.level = 1
+            mf.conv_tol = 1e-12
+            mf.kernel()
+            hobj = mf.Hessian()
+            hobj.auxbasis_response = 0
+            full = hobj.partial_hess_elec()
+            sub = hobj.partial_hess_elec(atmlst=atmlst)
+            with self.subTest(xc=xc):
+                self.assertEqual(sub.shape, full.shape)
+                self.assertAlmostEqual(
+                    abs(sub[:len(atmlst), :len(atmlst)] - full[numpy.ix_(atmlst, atmlst)]).max(),
+                    0, 10)
+
+    def test_df_uks_partial_atmlst(self):
+        mol1 = mol.copy()
+        mol1.charge = 1
+        mol1.spin = 1
+        mol1.build()
+        atmlst = [2, 0]
+        for xc in ('pbe', 'm06l'):
+            mf = mol1.UKS(xc=xc).density_fit()
+            mf.grids.level = 1
+            mf.conv_tol = 1e-12
+            mf.kernel()
+            hobj = mf.Hessian()
+            hobj.auxbasis_response = 0
+            full = hobj.partial_hess_elec()
+            sub = hobj.partial_hess_elec(atmlst=atmlst)
+            with self.subTest(xc=xc):
+                self.assertEqual(sub.shape, full.shape)
+                self.assertAlmostEqual(
+                    abs(sub[:len(atmlst), :len(atmlst)] - full[numpy.ix_(atmlst, atmlst)]).max(),
+                    0, 10)
+
 if __name__ == "__main__":
     print("Full Tests for df.hessian")
     unittest.main()
