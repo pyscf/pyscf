@@ -284,8 +284,8 @@ class KnownValues(unittest.TestCase):
     def test_krylov_fallback_dependent_trial_vectors(self):
         # Three clusters of eigenvalues and right-hand sides of very
         # different norms: the trial vectors of the shared subspace are
-        # linearly dependent, and the projected system of the per-root
-        # fallback can be singular to working precision.
+        # linearly dependent, and their overlap has eigenvalues below
+        # lindep in the per-root fallback.
         tol = 1e-9
         lindep = max(tol**2, numpy.finfo(float).eps)
         rng = numpy.random.default_rng(12)
@@ -298,6 +298,20 @@ class KnownValues(unittest.TestCase):
         c = linalg_helper.krylov(aop, b, tol=tol, lindep=lindep, verbose=0)
         residual = numpy.linalg.norm(aop(c) + c - b, axis=1).max()
         self.assertLess(residual, tol)
+
+    def test_krylov_fallback_singular_projection(self):
+        # 1+a is indefinite and well conditioned.  The first right-hand
+        # side is an eigenvector, and e3, the fallback's first direction
+        # for the second one, has e3.(1+a).e3 = 0: the projected matrix of
+        # that step is singular.
+        a = numpy.array([[0., -1, 1], [-1, 0, 1], [1, 1, -1]])
+        b = numpy.array([[2., -2, 0],
+                         [2.0000002, -2.0000002, -2e-7],
+                         [2.0000001, -2., -1e-7]])
+        ref = numpy.linalg.solve(numpy.eye(3) + a, b.T).T
+        aop = lambda x: x.dot(a.T)
+        c = linalg_helper.krylov(aop, b, tol=1e-10, verbose=0)
+        self.assertAlmostEqual(abs(c - ref).max(), 0, 9)
 
     def test_krylov_restart_with_x0(self):
         # With an initial guess, the right-hand sides of the solver are the

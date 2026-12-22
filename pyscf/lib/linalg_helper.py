@@ -1486,6 +1486,8 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
             x_k = sum_j c[j,k] * xs[j].
         g : (nd, nroots) projections of the RHS on the shared subspace,
             g[i,k] = <xs_i|b_k>.
+        scale : the norm of the residual that a restarted solve was scaled
+            by; passed on to the fresh single-RHS solves for their warnings.
 
     Returns:
         x : (nroots, ndim) refined solution.
@@ -1594,7 +1596,13 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
             s_k[:nd,nd:] = Xs.conj() @ Xe.T
             s_k[nd:,:nd] = s_k[:nd,nd:].conj().T
             s_k[nd:,nd:] = Xe.conj() @ Xe.T
-            ck = _solve_lindep(h_k, s_k, g_k, lindep)
+            try:
+                ck = _solve_lindep(h_k, s_k, g_k, lindep)
+            except numpy.linalg.LinAlgError:
+                # For an indefinite 1+a the projection on [Xs; Xe] can be
+                # singular at one step.  The next direction, or the fresh
+                # single-RHS solve below, resolves it.
+                continue
             xk = ck[:nd] @ Xs + ck[nd:] @ Xe
             rk = _b[k] - xk - (ck[:nd] @ AXs + ck[nd:] @ AXe)
             rnorm = abs(dot(rk.conj(), rk).real) ** .5
