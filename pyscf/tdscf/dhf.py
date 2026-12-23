@@ -82,9 +82,9 @@ def get_ab(mf, mo_energy=None, mo_coeff=None, mo_occ=None):
 
     mol = mf.mol
     nao, nmo = mo_coeff.shape
-    n2c = nmo // 2
-    occidx = n2c + numpy.where(mo_occ[n2c:] == 1)[0]
-    viridx = n2c + numpy.where(mo_occ[n2c:] == 0)[0]
+    nneg = nmo // 2
+    occidx = nneg + numpy.where(mo_occ[nneg:] == 1)[0]
+    viridx = nneg + numpy.where(mo_occ[nneg:] == 0)[0]
     orbv = mo_coeff[:,viridx]
     orbo = mo_coeff[:,occidx]
     nvir = orbv.shape[1]
@@ -92,6 +92,7 @@ def get_ab(mf, mo_energy=None, mo_coeff=None, mo_occ=None):
     nmo = nocc + nvir
     mo = numpy.hstack((orbo, orbv))
     c1 = .5 / lib.param.LIGHT_SPEED
+    n2c = nao // 2
     moL = numpy.asarray(mo[:n2c], order='F')
     moS = numpy.asarray(mo[n2c:], order='F') * c1
     orboL = moL[:,:nocc]
