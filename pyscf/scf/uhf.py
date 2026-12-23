@@ -735,7 +735,8 @@ def canonicalize(mf, mo_coeff, mo_occ, fock=None):
             es[idx] = e
             cs[:,idx] = orb.dot(c)
 
-    mo = numpy.empty_like(mo_coeff)
+    dtype = numpy.result_type(mo_coeff[0], mo_coeff[1], fock[0], fock[1])
+    mo = numpy.empty_like(mo_coeff, dtype=dtype)
     mo_e = numpy.empty(mo_occ.shape)
     eig_(fock[0], mo_coeff[0], occidxa, mo_e[0], mo[0])
     eig_(fock[0], mo_coeff[0], viridxa, mo_e[0], mo[0])

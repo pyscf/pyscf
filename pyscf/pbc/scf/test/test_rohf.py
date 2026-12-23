@@ -149,6 +149,27 @@ class KnownValues(unittest.TestCase):
         mf = pscf.KROHF(mol,kpts=[[0., 0., 0.]]).run()
         self.assertAlmostEqual(mf.e_tot, -2.2719576422665635, 8)
 
+    def test_canonicalize_complex_fock(self):
+        # Issue #3581: real k-point ROHF orbitals canonicalized with a complex Hermitian Fock matrix
+        rng = np.random.default_rng(0)
+        n = 4
+        a = rng.standard_normal((n, n))
+        b = rng.standard_normal((n, n))
+        f_real = 0.5 * (a + a.T)
+        f_cplx = f_real + 0.1j * (b - b.T)
+        mo_k = np.eye(n, dtype=np.float64)[None, :, :]
+        occ_k = np.array([[2.0, 2.0, 1.0, 0.0]])
+
+        e, c = krohf.canonicalize(None, mo_k, occ_k, fock=f_cplx[None, :, :])
+        self.assertEqual(c.dtype, np.complex128)
+        self.assertAlmostEqual(abs(c[0].conj().T @ c[0] - np.eye(n)).max(), 0, 12)
+        dm_in = mo_k[0, :, :3] @ np.diag([2.0, 2.0, 1.0]) @ mo_k[0, :, :3].T
+        dm_out = c[0, :, :3] @ np.diag([2.0, 2.0, 1.0]) @ c[0, :, :3].conj().T
+        self.assertAlmostEqual(abs(dm_out - dm_in).max(), 0, 12)
+
+        _, c_real = krohf.canonicalize(None, mo_k, occ_k, fock=f_real[None, :, :])
+        self.assertEqual(c_real.dtype, np.float64)
+
 if __name__ == '__main__':
     print("Tests for PBC ROHF and PBC KROHF")
     unittest.main()

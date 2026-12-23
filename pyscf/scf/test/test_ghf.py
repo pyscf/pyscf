@@ -248,6 +248,23 @@ class KnownValues(unittest.TestCase):
         e, c = mfsym.canonicalize(mfsym.mo_coeff, mfsym.mo_occ)
         self.assertAlmostEqual(abs(e - mfsym.mo_energy).max(), 0, 6)
 
+    def test_canonicalize_complex_fock(self):
+        # Issue #3581: real orbitals canonicalized with a complex Hermitian Fock matrix
+        Lz = mol.intor('int1e_cg_irxp', comp=3)[2]
+        fock = mf.get_fock() - 0.5j * 1e-3 * scipy.linalg.block_diag(Lz, Lz)
+        s = mf.get_ovlp()
+        dm_in = mf.make_rdm1(mf.mo_coeff, mf.mo_occ)
+        e_ref, _ = mf.canonicalize(mf.mo_coeff.astype(complex), mf.mo_occ, fock=fock)
+
+        e, c = mf.canonicalize(mf.mo_coeff, mf.mo_occ, fock=fock)
+        self.assertEqual(c.dtype, numpy.complex128)
+        self.assertAlmostEqual(abs(c.conj().T @ s @ c - numpy.eye(len(e))).max(), 0, 12)
+        self.assertAlmostEqual(abs(mf.make_rdm1(c, mf.mo_occ) - dm_in).max(), 0, 12)
+        self.assertAlmostEqual(abs(e - e_ref).max(), 0, 12)
+
+        _, c_real = mf.canonicalize(mf.mo_coeff, mf.mo_occ)
+        self.assertEqual(c_real.dtype, numpy.float64)
+
     def test_get_occ(self):
         mf1 = mfsym.copy()
         mf1.irrep_nelec = {}
