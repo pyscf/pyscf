@@ -230,7 +230,7 @@ if(ENABLE_LIBXC AND BUILD_LIBXC)
   ExternalProject_Add(libxc
     GIT_REPOSITORY https://gitlab.com/libxc/libxc.git
     #GIT_TAG devel
-    GIT_TAG 7.2.1
+    GIT_TAG 7.2.2
     PREFIX ${PROJECT_BINARY_DIR}/deps
     INSTALL_DIR ${PROJECT_SOURCE_DIR}/deps
     # The wheel needs libxc itself, not its upstream test targets/dependencies.
