@@ -366,9 +366,10 @@ def get_jk(mol, dm, hermi=1, mf_opt=None, with_j=True, with_k=True, omega=None):
     '''non-relativistic J/K matrices (without SSO,SOO etc) in the j-adapted
     spinor basis.
     '''
-    vj, vk = _vhf.rdirect_mapdm('int2e_spinor', 's8',
-                                ('ji->s2kl', 'jk->s1il'), dm, 1,
-                                mol._atm, mol._bas, mol._env, mf_opt)
+    with mol.with_range_coulomb(omega):
+        vj, vk = _vhf.rdirect_mapdm('int2e_spinor', 's8',
+                                    ('ji->s2kl', 'jk->s1il'), dm, 1,
+                                    mol._atm, mol._bas, mol._env, mf_opt)
     vj = vj.reshape(dm.shape)
     vk = vk.reshape(dm.shape)
     return dhf._jk_triu_(mol, vj, vk, hermi)
@@ -493,7 +494,7 @@ class SCF(hf.SCF):
             with mol.with_range_coulomb(omega):
                 self._opt[omega] = self.init_direct_scf(mol)
         vhfopt = self._opt.get(omega)
-        vj, vk = get_jk(mol, dm, hermi, vhfopt, with_j, with_k)
+        vj, vk = get_jk(mol, dm, hermi, vhfopt, with_j, with_k, omega)
         logger.timer(self, 'vj and vk', *t0)
         return vj, vk
 
