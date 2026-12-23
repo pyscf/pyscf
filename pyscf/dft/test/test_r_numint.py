@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 
+import itertools
 import unittest
 import numpy
 from pyscf import gto
@@ -194,11 +195,11 @@ class KnownValues(unittest.TestCase):
         pauli = numpy.array([numpy.eye(2), [[0, 1], [1, 0]],
                           [[0, -1j], [1j, 0]], [[1, 0], [0, -1]]])
         fn = getattr(r_numint, '_mcol_'+kind+'_vxc_mat')
-        hermi = 0
-        for large in (True, False):
-            with self.subTest(large_component=large):
+        for hermi, large in itertools.product((0, 1), (True, False)):
+            with self.subTest(hermi=hermi, large_component=large):
                 v = rng.normal(size=(4, nvar, len(coords)))
-                v = v + 1j*rng.normal(size=v.shape)
+                if not hermi:
+                    v = v + 1j*rng.normal(size=v.shape)
                 expected = numpy.zeros((mol.nao_2c(),)*2, dtype=complex)
                 for q in range(4):
                     spin = pauli[q] * (-1 if q and not large else 1)
@@ -214,6 +215,8 @@ class KnownValues(unittest.TestCase):
                 values = ao[:, 0] if nvar == 1 else ao
                 actual = fn(mol, values, weights, None, v, None,
                             (0, mol.nbas), mol.ao_loc_2c(), hermi, on_LL=large)
+                if hermi:
+                    actual = actual + actual.conj().T
                 numpy.testing.assert_allclose(actual, expected, atol=1e-12)
 
     def test_mcol_lda_complex_potential(self):

@@ -348,7 +348,7 @@ def _mcol_lda_vxc_mat(mol, ao, weight, rho, vxc, mask, shls_slice, ao_loc,
 
 def _mcol_gga_vxc_mat(mol, ao, weight, rho, vxc, mask, shls_slice, ao_loc,
                       hermi, on_LL=True):
-    '''Vxc matrix of multi-collinear LDA'''
+    '''Vxc matrix of multi-collinear GGA'''
     # NOTE vxc in t/m representation
     aoa, aob = ao
     wv = weight * vxc
@@ -361,15 +361,11 @@ def _mcol_gga_vxc_mat(mol, ao, weight, rho, vxc, mask, shls_slice, ao_loc,
         wv[1:4] *= -1
     wr, wmx, wmy, wmz = wv
 
-    aow = None
-    aow = _scale_ao(aoa[:4], wmx[:4]+wmy[:4]*1j, out=aow)
+    aow = _scale_ao(aoa[:4], wmx[:4]+wmy[:4]*1j)
     mat = _dot_ao_ao(mol, aob[0], aow, mask, shls_slice, ao_loc)
-    if hermi:
-        assert vxc.dtype == numpy.double
-        mat = mat + mat.conj().T
-    else:
-        aow = _scale_ao(aob[:4], wmx[:4]-wmy[:4]*1j, out=aow)
-        mat+= _dot_ao_ao(mol, aoa[0], aow, mask, shls_slice, ao_loc)
+    aow = _scale_ao(aob[:4], wmx[:4]-wmy[:4]*1j, out=aow)
+    mat += _dot_ao_ao(mol, aoa[0], aow, mask, shls_slice, ao_loc)
+    if not hermi:
         aow = _scale_ao(aob[1:4], (wmx[1:4]+wmy[1:4]*1j).conj(), out=aow)
         mat+= _dot_ao_ao(mol, aow, aoa[0], mask, shls_slice, ao_loc)
         aow = _scale_ao(aoa[1:4], (wmx[1:4]-wmy[1:4]*1j).conj(), out=aow)
@@ -405,16 +401,19 @@ def _mcol_mgga_vxc_mat(mol, ao, weight, rho, vxc, mask, shls_slice, ao_loc,
     aow = None
     aow = _scale_ao(aoa[:4], wmx[:4]+wmy[:4]*1j, out=aow)
     mat = _dot_ao_ao(mol, aob[0], aow, mask, shls_slice, ao_loc)
-    mat += _tau_dot(mol, aob, aoa, wmx[tau_idx]+wmy[tau_idx]*1j, mask,
-                    shls_slice, ao_loc)
+    aow = _scale_ao(aob[:4], wmx[:4]-wmy[:4]*1j, out=aow)
+    mat += _dot_ao_ao(mol, aoa[0], aow, mask, shls_slice, ao_loc)
+
+    # Only the tau term has gradients on both the bra and the ket.
+    tau = _tau_dot(mol, aob, aoa, wmx[tau_idx]+wmy[tau_idx]*1j, mask,
+                   shls_slice, ao_loc)
+    mat += tau
     if hermi:
         assert vxc.dtype == numpy.double
-        mat = mat + mat.conj().T
+        mat += tau.conj().T
     else:
-        aow = _scale_ao(aob[:4], wmx[:4]-wmy[:4]*1j, out=aow)
-        mat+= _dot_ao_ao(mol, aoa[0], aow, mask, shls_slice, ao_loc)
-        mat+= _tau_dot(mol, aoa, aob, wmx[tau_idx]-wmy[tau_idx]*1j, mask,
-                       shls_slice, ao_loc)
+        mat += _tau_dot(mol, aoa, aob, wmx[tau_idx]-wmy[tau_idx]*1j, mask,
+                        shls_slice, ao_loc)
 
         aow = _scale_ao(aob[1:4], (wmx[1:4]+wmy[1:4]*1j).conj(), out=aow)
         mat+= _dot_ao_ao(mol, aow, aoa[0], mask, shls_slice, ao_loc)
