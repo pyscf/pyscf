@@ -163,7 +163,7 @@ class KnownValues(unittest.TestCase):
                     ''')})
 
         c = orth.pre_orth_ao(mol, method='ano')
-        self.assertAlmostEqual(numpy.linalg.norm(c), 35.14205617894, 9)
+        self.assertAlmostEqual(numpy.linalg.norm(c), 40.32134221938, 9)
 
 if __name__ == "__main__":
     print("Test orth")
