@@ -51,6 +51,17 @@ class KnownValues(unittest.TestCase):
         mo1 = numpy.hstack([mo1a.reshape(-1, 6), mo1b.reshape(-1, 6)])
         self.assertAlmostEqual(abs(mo1 - ref).max(), 0, 9)
 
+    def test_rhf_single_rhs_restart(self):
+        # The problem of test_krylov_restart_small_residual in
+        # lib/test/test_linalg_helper.py, with the lindep that cphf.solve
+        # passes to lib.krylov
+        fvind, h1, ref = near_dependent_problem()
+        mo_energy = numpy.array([-.5] * 3 + [.5] * 4)
+        mo_occ = numpy.array([2.] * 3 + [0.] * 4)
+        mo1 = cphf.solve(lambda x: fvind(x).reshape(-1, 4, 3), mo_energy, mo_occ,
+                         h1[0].reshape(4, 3), tol=1e-10)[0]
+        self.assertAlmostEqual(abs(mo1.ravel() - ref[0]).max(), 0, 9)
+
 
 if __name__ == '__main__':
     print('Full Tests for CPHF and UCPHF')
