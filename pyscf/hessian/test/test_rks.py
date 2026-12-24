@@ -17,6 +17,7 @@ import unittest
 import numpy
 from pyscf import gto, dft, lib
 from pyscf import grad, hessian
+from pyscf.hessian import rks as rks_hess
 from pyscf.hessian import thermo
 try:
     from pyscf.dispersion import dftd3, dftd4
@@ -124,6 +125,22 @@ class KnownValues(unittest.TestCase):
         hess_1 = mf.Hessian().kernel()[atmlst][:, atmlst]
         hess_2 = mf.Hessian().kernel(atmlst=atmlst)
         self.assertAlmostEqual(abs(hess_1-hess_2).max(), 0.0, 4)
+
+    def test_vxc_deriv2(self):
+        # _get_vxc_deriv2 is kept for external packages; check it against _get_exc_deriv2
+        for xc in ('lda,vwn', 'pbe,pbe', 'm06l'):
+            mf = mol.RKS(xc=xc)
+            mf.grids.level = 0
+            mf.max_cycle = 1
+            mf.kernel()
+            hobj = mf.Hessian()
+            dm = mf.make_rdm1()
+            vxc = rks_hess._get_vxc_deriv2(hobj, mf.mo_coeff, mf.mo_occ, 2000)
+            de = rks_hess._get_exc_deriv2(hobj, mf.mo_coeff, mf.mo_occ, range(mol.natm), 2000)
+            for ia in range(mol.natm):
+                for ja, (q0, q1) in enumerate(mol.aoslice_by_atom()[:ia+1,2:]):
+                    ref = numpy.einsum('xypq,pq->xy', vxc[ia][:,:,q0:q1], dm[q0:q1]) * 2
+                    self.assertAlmostEqual(abs(de[ia,ja] - ref).max(), 0, 9)
 
     def test_finite_diff_lda_hess(self):
         mf = dft.RKS(mol)
