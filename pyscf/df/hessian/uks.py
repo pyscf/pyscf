@@ -76,10 +76,7 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
     t1 = log.timer_debug1('contracting int2e_ipip1', *t1)
 
     aoslices = mol.aoslice_by_atom()
-    # _partial_hess_ejk always returns full (natm, natm, 3, 3) even for partial atmlst
-    de2_xc = uks_hess._get_exc_deriv2(hessobj, mo_coeff, mo_occ, atmlst, max_memory)
-    n_atmlst = len(de2_xc)
-    de2[:n_atmlst, :n_atmlst] += de2_xc
+    de2 += uks_hess._get_exc_deriv2(hessobj, mo_coeff, mo_occ, atmlst, max_memory)
     for i0, ia in enumerate(atmlst):
         shl0, shl1, p0, p1 = aoslices[ia]
         de2[i0,i0] += numpy.einsum('xypq,pq->xy', veffa_diag[:,:,p0:p1], dm0a[p0:p1])*2

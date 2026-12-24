@@ -129,43 +129,47 @@ class KnownValues(unittest.TestCase):
         h1 = df_hess.kernel()
         self.assertAlmostEqual(abs(href - h1).max(), 0, 4)
 
-    def test_df_rks_partial_atmlst(self):
+    def _check_partial_atmlst(self, mf):
         atmlst = [2, 0]
-        for xc in ('pbe', 'm06l'):
-            mf = mol.RKS(xc=xc).density_fit()
-            mf.grids.level = 1
-            mf.conv_tol = 1e-12
-            mf.kernel()
-            hobj = mf.Hessian()
-            hobj.auxbasis_response = 0
+        mf.conv_tol = 1e-12
+        mf.kernel()
+        hobj = mf.Hessian()
+        for response in (0, 1, 2):
+            hobj.auxbasis_response = response
             full = hobj.partial_hess_elec()
             sub = hobj.partial_hess_elec(atmlst=atmlst)
-            with self.subTest(xc=xc):
-                self.assertEqual(sub.shape, full.shape)
+            with self.subTest(method=mf.__class__.__name__, auxbasis_response=response):
+                self.assertEqual(sub.shape, (2, 2, 3, 3))
                 self.assertAlmostEqual(
-                    abs(sub[:len(atmlst), :len(atmlst)] - full[numpy.ix_(atmlst, atmlst)]).max(),
-                    0, 10)
+                    abs(sub - full[numpy.ix_(atmlst, atmlst)]).max(), 0, 10)
 
-    def test_df_uks_partial_atmlst(self):
+    def test_df_restricted_partial_atmlst(self):
+        self._check_partial_atmlst(mol.RHF().density_fit())
+        for xc in ('pbe', 'm06l', 'b3lyp'):
+            mf = mol.RKS(xc=xc).density_fit()
+            mf.grids.level = 0
+            self._check_partial_atmlst(mf)
+
+    def test_df_unrestricted_partial_atmlst(self):
         mol1 = mol.copy()
         mol1.charge = 1
         mol1.spin = 1
         mol1.build()
-        atmlst = [2, 0]
-        for xc in ('pbe', 'm06l'):
+        self._check_partial_atmlst(mol1.UHF().density_fit())
+        for xc in ('pbe', 'm06l', 'b3lyp'):
             mf = mol1.UKS(xc=xc).density_fit()
-            mf.grids.level = 1
-            mf.conv_tol = 1e-12
-            mf.kernel()
-            hobj = mf.Hessian()
-            hobj.auxbasis_response = 0
-            full = hobj.partial_hess_elec()
-            sub = hobj.partial_hess_elec(atmlst=atmlst)
-            with self.subTest(xc=xc):
-                self.assertEqual(sub.shape, full.shape)
-                self.assertAlmostEqual(
-                    abs(sub[:len(atmlst), :len(atmlst)] - full[numpy.ix_(atmlst, atmlst)]).max(),
-                    0, 10)
+            mf.grids.level = 0
+            self._check_partial_atmlst(mf)
+
+    def test_df_kernel_partial_atmlst(self):
+        atmlst = [0, 1]
+        mf = mol.RKS(xc='b3lyp').density_fit()
+        mf.grids.level = 0
+        mf.conv_tol = 1e-12
+        mf.kernel()
+        full = mf.Hessian().kernel()
+        sub = mf.Hessian().kernel(atmlst=atmlst)
+        self.assertAlmostEqual(abs(sub - full[numpy.ix_(atmlst, atmlst)]).max(), 0, 6)
 
 if __name__ == "__main__":
     print("Full Tests for df.hessian")
