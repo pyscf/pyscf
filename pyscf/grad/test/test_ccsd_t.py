@@ -119,6 +119,7 @@ class KnownValues(unittest.TestCase):
     def test_ccsd_t_frozen(self):
         mycc = cc.ccsd.CCSD(mf)
         mycc.frozen = [0,1,10,11,12]
+        mycc.conv_tol_normt = 1e-5  # used for the reference value below
         mycc.diis_start_cycle = 1
         mycc.max_memory = 1
         eris = mycc.ao2mo()

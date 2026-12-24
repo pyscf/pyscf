@@ -201,6 +201,7 @@ class KnownValues(unittest.TestCase):
                  H                 -0.00000000   -0.84695236    0.59109389
                  H                 -0.00000000    0.89830571    0.52404783 ''')
         ref = (e1 - e2)/0.002 * lib.param.BOHR
+        ccs(mol)  # back to the geometry the finite difference is centered at
         g = ccs.nuc_grad_method().kernel()
         self.assertAlmostEqual(g[0,0], ref, 5)
 

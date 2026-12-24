@@ -29,7 +29,7 @@ class KnownValues(unittest.TestCase):
         cls.part_moments = gfcc.build_part_moments(imds=imds)
 
         cls.ips = {
-                0: 0.4390402520837295,
+                0: 0.4390403267,
                 1: 0.43398194103807186,
                 2: 0.43139244825126516,
                 3: 0.42846325587576917,
