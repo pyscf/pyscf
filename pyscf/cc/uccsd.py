@@ -747,10 +747,9 @@ class UCCSD(ccsd.CCSDBase):
 
     def ao2mo(self, mo_coeff=None):
         nmoa, nmob = self.get_nmo()
+        nocca, noccb = self.get_nocc()
         nao = self.mo_coeff[0].shape[0]
-        nmo_pair = nmoa * (nmoa+1) // 2
-        nao_pair = nao * (nao+1) // 2
-        mem_incore = (max(nao_pair**2, nmoa**4) + nmo_pair**2) * 8/1e6
+        mem_incore = _incore_eris_memory(nao, nmoa, nmob, nocca, noccb)
         mem_now = lib.current_memory()[0]
         if (self._eris_file_writing is None and self._scf._eri is not None and
             (mem_incore+mem_now < self.max_memory or self.incore_complete)):
@@ -939,6 +938,36 @@ def _get_ovvv_base(ovvv, *slices):
         return ovvv[slices]
     else:
         return ovvv
+
+def _incore_eris_memory(nao, nmoa, nmob, nocca, noccb):
+    '''Peak memory (in MB) used by _make_eris_incore.'''
+    nvira = nmoa - nocca
+    nvirb = nmob - noccb
+    # eri_aa, eri_bb and eri_ab; eri_ba is a view of eri_ab
+    full = nmoa**4 + nmob**4 + nmoa**2 * nmob**2
+    # ao2mo.general for eri_ab holds the half-transformed (nmoa**2, nao_pair)
+    # array next to its output. This is the only AO-sized term, and it
+    # dominates when nmo < nao, e.g. with frozen orbitals.
+    nao_pair = nao * (nao+1) // 2
+    transform = nmoa**2 * nao_pair
+    # Spin blocks copied out of the full arrays while they are still held
+    copies = (nocca**4 + nocca**3*nvira + 3*nocca**2*nvira**2 +
+              nocca*nvira**3 + nvira**4)
+    copies += (noccb**4 + noccb**3*nvirb + 3*noccb**2*nvirb**2 +
+               noccb*nvirb**3 + nvirb**4)
+    copies += (nocca**2*noccb**2 + nocca*nvira*noccb**2 +
+               2*nocca*nvira*noccb*nvirb + nocca**2*nvirb**2 +
+               nocca*nvira*nvirb**2 + nvira**2*nvirb**2 +
+               noccb*nvirb*nocca**2 + noccb**2*nvira**2 +
+               noccb*nvirb*nvira*nocca + noccb*nvirb*nvira**2)
+    # Temporary arrays created when packing the vvvv, ovvv and ovVV blocks
+    vira_pair = nvira * (nvira+1) // 2
+    virb_pair = nvirb * (nvirb+1) // 2
+    copies += max(nocca*nvira*vira_pair, vira_pair**2,
+                  noccb*nvirb*virb_pair, virb_pair**2,
+                  nocca*nvira*virb_pair, vira_pair*virb_pair,
+                  noccb*nvirb*vira_pair)
+    return (full + max(transform, copies)) * 8 / 1e6
 
 def _make_eris_incore(mycc, mo_coeff=None, ao2mofn=None):
     eris = _ChemistsERIs()
