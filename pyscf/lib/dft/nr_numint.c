@@ -383,75 +383,227 @@ void VXC_dcontract_rho(double *rho, double *bra, double *ket,
 }
 }
 
+/* 2D cache blocking for VV10 double grid loops:
+ * VV10_JBLK (512) keeps the 6 SoA right-grid arrays (24 KB) resident in L1d.
+ * VV10_OBLK (32) reuses each L1d tile across 32 outer grid points. */
+#define VV10_OBLK 32
+#define VV10_JBLK 512
+
+/* Enable runtime AVX2/AVX-512 dispatch in default (-msse3) Linux glibc builds
+ * without changing global compiler flags. Guarded on glibc for ifunc support
+ * and skipped when AVX2 is already enabled at compile time (e.g. -march=native). */
+#if defined(__x86_64__) && defined(__GLIBC__) && !defined(__AVX2__) && \
+    ((defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12) || \
+     (defined(__clang__) && __clang_major__ >= 18))
+#define VV10_TARGET_CLONES \
+        __attribute__((target_clones("default", "arch=x86-64-v3", "arch=x86-64-v4")))
+#else
+#define VV10_TARGET_CLONES
+#endif
+
+#if defined(_OPENMP) && _OPENMP >= 201307
+#define _VV10_PRAGMA(x) _Pragma(#x)
+#define VV10_OMP_SIMD_RED(...) _VV10_PRAGMA(omp simd reduction(+:__VA_ARGS__))
+#else
+#define VV10_OMP_SIMD_RED(...)
+#endif
+
+static void _vv10_pack_soa(const double *vvcoords, int vvngrids,
+                           double * restrict vx, double * restrict vy, double * restrict vz)
+{
+        int j;
+        for (j = 0; j < vvngrids; j++) {
+                vx[j] = vvcoords[j*3+0];
+                vy[j] = vvcoords[j*3+1];
+                vz[j] = vvcoords[j*3+2];
+        }
+}
+
+VV10_TARGET_CLONES
+static void _vv10_energy_block(
+        double * restrict Fvec, double * restrict Uvec, double * restrict Wvec,
+        const double * restrict vx, const double * restrict vy, const double * restrict vz,
+        const double * restrict w0p, const double * restrict kp, const double * restrict rpw,
+        const double * restrict coords, const double * restrict W0, const double * restrict K,
+        int vvngrids, int ib, int ni)
+{
+        double Fb[VV10_OBLK], Ub[VV10_OBLK], Wb[VV10_OBLK];
+        int k, j0;
+        for (k = 0; k < ni; k++) {
+                Fb[k] = 0.0;
+                Ub[k] = 0.0;
+                Wb[k] = 0.0;
+        }
+        for (j0 = 0; j0 < vvngrids; j0 += VV10_JBLK) {
+                const int j1 = (j0 + VV10_JBLK <= vvngrids) ? (j0 + VV10_JBLK) : vvngrids;
+                for (k = 0; k < ni; k++) {
+                        const int i = ib + k;
+                        const double cx = coords[i*3+0];
+                        const double cy = coords[i*3+1];
+                        const double cz = coords[i*3+2];
+                        const double w0i = W0[i];
+                        const double ki = K[i];
+                        double F = Fb[k];
+                        double U = Ub[k];
+                        double W = Wb[k];
+                        int j;
+                        VV10_OMP_SIMD_RED(F, U, W)
+                        for (j = j0; j < j1; j++) {
+                                const double dx = vx[j] - cx;
+                                const double dy = vy[j] - cy;
+                                const double dz = vz[j] - cz;
+                                const double r2 = dx*dx + dy*dy + dz*dz;
+                                const double gp = r2 * w0p[j] + kp[j];
+                                const double g  = r2 * w0i + ki;
+                                const double gt = g + gp;
+                                const double inv = 1.0 / (g * gp * gt);
+                                const double t = rpw[j] * inv;
+                                const double u = t * (gp * (g + gt) * inv);
+                                F += t;
+                                U += u;
+                                W += u * r2;
+                        }
+                        Fb[k] = F;
+                        Ub[k] = U;
+                        Wb[k] = W;
+                }
+        }
+        for (k = 0; k < ni; k++) {
+                const int i = ib + k;
+                Fvec[i] = Fb[k] * -1.5;
+                Uvec[i] = Ub[k];
+                Wvec[i] = Wb[k];
+        }
+}
+
+VV10_TARGET_CLONES
+static void _vv10_grad_block(
+        double * restrict Fvec,
+        const double * restrict vx, const double * restrict vy, const double * restrict vz,
+        const double * restrict w0p, const double * restrict kp, const double * restrict rpw,
+        const double * restrict coords, const double * restrict W0, const double * restrict K,
+        int vvngrids, int ib, int ni)
+{
+        double FXb[VV10_OBLK], FYb[VV10_OBLK], FZb[VV10_OBLK];
+        int k, j0;
+        for (k = 0; k < ni; k++) {
+                FXb[k] = 0.0;
+                FYb[k] = 0.0;
+                FZb[k] = 0.0;
+        }
+        for (j0 = 0; j0 < vvngrids; j0 += VV10_JBLK) {
+                const int j1 = (j0 + VV10_JBLK <= vvngrids) ? (j0 + VV10_JBLK) : vvngrids;
+                for (k = 0; k < ni; k++) {
+                        const int i = ib + k;
+                        const double cx = coords[i*3+0];
+                        const double cy = coords[i*3+1];
+                        const double cz = coords[i*3+2];
+                        const double w0i = W0[i];
+                        const double ki = K[i];
+                        double FX = FXb[k];
+                        double FY = FYb[k];
+                        double FZ = FZb[k];
+                        int j;
+                        VV10_OMP_SIMD_RED(FX, FY, FZ)
+                        for (j = j0; j < j1; j++) {
+                                const double dx = vx[j] - cx;
+                                const double dy = vy[j] - cy;
+                                const double dz = vz[j] - cz;
+                                const double r2 = dx*dx + dy*dy + dz*dz;
+                                const double w0pj = w0p[j];
+                                const double gp = r2 * w0pj + kp[j];
+                                const double g  = r2 * w0i + ki;
+                                const double gt = g + gp;
+                                const double ggp = g * gp;
+                                const double inv = 1.0 / (ggp * gt);
+                                const double q = (rpw[j] * inv) *
+                                        (((w0i*gp + w0pj*g)*gt + (w0i + w0pj)*ggp) * inv);
+                                FX += q * dx;
+                                FY += q * dy;
+                                FZ += q * dz;
+                        }
+                        FXb[k] = FX;
+                        FYb[k] = FY;
+                        FZb[k] = FZ;
+                }
+        }
+        for (k = 0; k < ni; k++) {
+                const int i = ib + k;
+                Fvec[i*3+0] = FXb[k] * -3.0;
+                Fvec[i*3+1] = FYb[k] * -3.0;
+                Fvec[i*3+2] = FZb[k] * -3.0;
+        }
+}
+
 void VXC_vv10nlc(double *Fvec, double *Uvec, double *Wvec,
                  double *vvcoords, double *coords,
                  double *W0p, double *W0, double *K, double *Kp, double *RpW,
                  int vvngrids, int ngrids)
 {
+        if (ngrids <= 0) {
+                return;
+        }
+        if (vvngrids <= 0) {
+                int i;
+                for (i = 0; i < ngrids; i++) {
+                        Fvec[i] = 0.0;
+                        Uvec[i] = 0.0;
+                        Wvec[i] = 0.0;
+                }
+                return;
+        }
+        double *soa = malloc(sizeof(double) * 3 * (size_t)vvngrids);
+        double * restrict vx = soa;
+        double * restrict vy = soa + vvngrids;
+        double * restrict vz = soa + 2 * (size_t)vvngrids;
+        _vv10_pack_soa(vvcoords, vvngrids, vx, vy, vz);
+
 #pragma omp parallel
 {
-        double DX, DY, DZ, R2;
-        double gp, g, gt, T, F, U, W;
-        int i, j;
+        int ib;
 #pragma omp for schedule(static)
-        for (i = 0; i < ngrids; i++) {
-                F = 0;
-                U = 0;
-                W = 0;
-                for (j = 0; j < vvngrids; j++) {
-                        DX = vvcoords[j*3+0] - coords[i*3+0];
-                        DY = vvcoords[j*3+1] - coords[i*3+1];
-                        DZ = vvcoords[j*3+2] - coords[i*3+2];
-                        R2 = DX*DX + DY*DY + DZ*DZ;
-                        gp = R2*W0p[j] + Kp[j];
-                        g  = R2*W0[i] + K[i];
-                        gt = g + gp;
-                        T = RpW[j] / (g*gp*gt);
-                        F += T;
-                        T *= 1./g + 1./gt;
-                        U += T;
-                        W += T * R2;
-                }
-                Fvec[i] = F * -1.5;
-                Uvec[i] = U;
-                Wvec[i] = W;
+        for (ib = 0; ib < ngrids; ib += VV10_OBLK) {
+                const int ni = (ib + VV10_OBLK <= ngrids) ? VV10_OBLK : (ngrids - ib);
+                _vv10_energy_block(Fvec, Uvec, Wvec, vx, vy, vz, W0p, Kp, RpW,
+                                   coords, W0, K, vvngrids, ib, ni);
         }
 }
+        free(soa);
 }
 
 void VXC_vv10nlc_grad(double *Fvec, double *vvcoords, double *coords,
                       double *W0p, double *W0, double *K, double *Kp, double *RpW,
                       int vvngrids, int ngrids)
 {
+        if (ngrids <= 0) {
+                return;
+        }
+        if (vvngrids <= 0) {
+                int i;
+                for (i = 0; i < ngrids; i++) {
+                        Fvec[i*3+0] = 0.0;
+                        Fvec[i*3+1] = 0.0;
+                        Fvec[i*3+2] = 0.0;
+                }
+                return;
+        }
+        double *soa = malloc(sizeof(double) * 3 * (size_t)vvngrids);
+        double * restrict vx = soa;
+        double * restrict vy = soa + vvngrids;
+        double * restrict vz = soa + 2 * (size_t)vvngrids;
+        _vv10_pack_soa(vvcoords, vvngrids, vx, vy, vz);
+
 #pragma omp parallel
 {
-        double DX, DY, DZ, R2;
-        double gp, g, gt, T, Q, FX, FY, FZ;
-        int i, j;
+        int ib;
 #pragma omp for schedule(static)
-        for (i = 0; i < ngrids; i++) {
-                FX = 0;
-                FY = 0;
-                FZ = 0;
-                for (j = 0; j < vvngrids; j++) {
-                        DX = vvcoords[j*3+0] - coords[i*3+0];
-                        DY = vvcoords[j*3+1] - coords[i*3+1];
-                        DZ = vvcoords[j*3+2] - coords[i*3+2];
-                        R2 = DX*DX + DY*DY + DZ*DZ;
-                        gp = R2*W0p[j] + Kp[j];
-                        g  = R2*W0[i] + K[i];
-                        gt = g + gp;
-                        T = RpW[j] / (g*gp*gt);
-                        Q = T * (W0[i]/g + W0p[j]/gp + (W0[i]+W0p[j])/gt);
-                        FX += Q * DX;
-                        FY += Q * DY;
-                        FZ += Q * DZ;
-                }
-                Fvec[i*3+0] = FX * -3;
-                Fvec[i*3+1] = FY * -3;
-                Fvec[i*3+2] = FZ * -3;
+        for (ib = 0; ib < ngrids; ib += VV10_OBLK) {
+                const int ni = (ib + VV10_OBLK <= ngrids) ? VV10_OBLK : (ngrids - ib);
+                _vv10_grad_block(Fvec, vx, vy, vz, W0p, Kp, RpW,
+                                 coords, W0, K, vvngrids, ib, ni);
         }
 }
+        free(soa);
 }
 
 void VXC_vv10nlc_hessian_eval_UWABCE(double* __restrict__ U, double* __restrict__ W, double* __restrict__ A, double* __restrict__ B, double* __restrict__ C, double* __restrict__ E,
