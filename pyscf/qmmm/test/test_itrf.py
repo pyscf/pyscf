@@ -200,6 +200,43 @@ class KnowValues(unittest.TestCase):
                  H                 -0.00000000    0.89830571    0.52404783 ''')
         self.assertAlmostEqual(g[0,2], (e1 - e2)/0.002 * lib.param.BOHR, 5)
 
+    def test_density_fit(self):
+        # The same energy and nuclear gradients, whether density fitting is
+        # applied before or after adding the MM charges
+        coords = [(0.0,0.1,0.0)]
+        charges = [1.00]
+        mf = itrf.mm_charge(scf.RHF(mol).density_fit(), coords, charges).run(conv_tol=1e-10)
+        g_ref = mf.nuc_grad_method().kernel()
+        mf1 = itrf.mm_charge(scf.RHF(mol), coords, charges).density_fit().run(conv_tol=1e-10)
+        self.assertAlmostEqual(mf1.e_tot, mf.e_tot, 9)
+        g1 = mf1.nuc_grad_method().kernel()
+        self.assertAlmostEqual(abs(g1 - g_ref).max(), 0, 7)
+
+        mfs = mf1.as_scanner()
+        e1 = mfs('''
+                 H              -0.00000000   -0.000    0.001
+                 H                 -0.00000000   -0.000    1.
+                 H                 -0.00000000   -0.82    0.
+                 H                 -0.91000000   -0.020    0.
+                 ''')
+        e2 = mfs('''
+                 H              -0.00000000   -0.000   -0.001
+                 H                 -0.00000000   -0.000    1.
+                 H                 -0.00000000   -0.82    0.
+                 H                 -0.91000000   -0.020    0.
+                 ''')
+        self.assertAlmostEqual((e1 - e2)/0.002*lib.param.BOHR, g1[0,2], 5)
+
+    def test_density_fit_kwargs(self):
+        mf = itrf.mm_charge(scf.RHF(mol), [(0.0,0.1,0.0)], [1.00])
+        mf1 = mf.density_fit(auxbasis='weigend', only_dfj=True)
+        self.assertEqual(mf1.with_df.auxbasis, 'weigend')
+        self.assertTrue(mf1.only_dfj)
+        self.assertEqual(mf1.mm_mol.atom_charges()[0], 1)
+        # The method without density fitting is not modified
+        self.assertEqual(mf.mm_mol.atom_charges()[0], 1)
+        self.assertFalse(hasattr(mf, 'with_df'))
+
     # issue 3155
     def test_ghost_atoms(self):
         mol = pyscf.M(
