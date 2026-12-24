@@ -150,12 +150,12 @@ def _partial_hess_ejk(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
         rho_ip1[p0:p1] = tmp_ip1.transpose(2,3,0,1)
         if with_k:
             tmp = lib.einsum('pykl,li->ikpy', tmp_ip1, dm0a)
-            rhoka_ip1_IkP['%.4d'%ia] = tmp
-            rhoka_ip1_PkI['%.4d'%ia] = tmp.transpose(2,1,0,3)
+            rhoka_ip1_IkP['%.4d'%i0] = tmp
+            rhoka_ip1_PkI['%.4d'%i0] = tmp.transpose(2,1,0,3)
             tmp = None
             tmp = lib.einsum('pykl,li->ikpy', tmp_ip1, dm0b)
-            rhokb_ip1_IkP['%.4d'%ia] = tmp
-            rhokb_ip1_PkI['%.4d'%ia] = tmp.transpose(2,1,0,3)
+            rhokb_ip1_IkP['%.4d'%i0] = tmp
+            rhokb_ip1_PkI['%.4d'%i0] = tmp.transpose(2,1,0,3)
             tmp = None
     ej = lib.einsum('ipx,jpy->ijxy', rhoj1, wj1) * 4
     ek = np.zeros_like(ej)
@@ -163,8 +163,8 @@ def _partial_hess_ejk(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
     rhoj1 = wj1 = None
 
     if with_k:
-        # _load_dim0 stacks only the AOs of the atoms in atmlst, sorted by atom
-        ao_idx = np.hstack([np.arange(*aoslices[ia][2:]) for ia in sorted(atmlst)])
+        # _load_dim0 stacks only the AOs of the atoms in atmlst
+        ao_idx = np.hstack([np.arange(*aoslices[ia][2:]) for ia in atmlst])
         vk2a_buf = 0
         vk2b_buf = 0
         for shl0, shl1, nL in aux_ranges:
