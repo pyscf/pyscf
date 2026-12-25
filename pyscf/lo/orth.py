@@ -206,14 +206,14 @@ def project_to_atomic_orbitals(mol, ref_basis):
                 break
 
             idxp = numpy.asarray(search_atm_l(atmp, l))
-            if l < 4:
-                idxp = idxp[ecpcore[l]:]
-            nbf_ano_l = len(idxp)
-
             if mol.cart:
                 degen = (l + 1) * (l + 2) // 2
             else:
                 degen = l * 2 + 1
+
+            if l < 4:
+                idxp = idxp[ecpcore[l]*degen:]
+            nbf_ano_l = len(idxp)
 
             if nbf_atm_l > nbf_ano_l > 0:
                 # For angular l, first place the projected ANO, then the rest AOs.
