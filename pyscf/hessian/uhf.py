@@ -286,12 +286,14 @@ def solve_mo1(mf, mo_energy, mo_coeff, mo_occ, h1ao,
         mo1, e1 = ucphf.solve(fx, mo_energy, mo_occ, h1vo, s1vo,
                               max_cycle=max_cycle, level_shift=level_shift, tol=tol,
                               verbose=log)
-        mo1a = numpy.einsum('pq,xqi->xpi', mo_coeff[0], mo1[0]).reshape(-1,3,nao,nocca)
-        mo1b = numpy.einsum('pq,xqi->xpi', mo_coeff[1], mo1[1]).reshape(-1,3,nao,noccb)
-        e1a = e1[0].reshape(-1,3,nocca,nocca)
-        e1b = e1[1].reshape(-1,3,noccb,noccb)
+        # A zero-size occupied spin block cannot infer a dimension from -1.
+        nblock = ia1 - ia0
+        mo1a = numpy.einsum('pq,xqi->xpi', mo_coeff[0], mo1[0]).reshape(nblock,3,nao,nocca)
+        mo1b = numpy.einsum('pq,xqi->xpi', mo_coeff[1], mo1[1]).reshape(nblock,3,nao,noccb)
+        e1a = e1[0].reshape(nblock,3,nocca,nocca)
+        e1b = e1[1].reshape(nblock,3,noccb,noccb)
 
-        for k in range(ia1-ia0):
+        for k in range(nblock):
             ia = atmlst[k+ia0]
             mo1sa[ia] = mo1a[k]
             mo1sb[ia] = mo1b[k]

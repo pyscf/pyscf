@@ -137,8 +137,8 @@ def solve_withs1(fvind, mo_energy, mo_occ, h1, s1,
     ea_b = mo_energy[1][viridxb]
     eai_a = 1. / (ea_a[:,None] + level_shift - ei_a)
     eai_b = 1. / (ea_b[:,None] + level_shift - ei_b)
-    s1_a = s1[0].reshape(-1,nmoa,nocca)
-    nset = s1_a.shape[0]
+    nset = 1 if s1[0].ndim == 2 else s1[0].shape[0]
+    s1_a = s1[0].reshape(nset,nmoa,nocca)
     s1_b = s1[1].reshape(nset,nmob,noccb)
     hs_a = h1[0].reshape(nset,nmoa,nocca) - s1_a * ei_a
     hs_b = h1[1].reshape(nset,nmob,noccb) - s1_b * ei_b

@@ -682,6 +682,28 @@ class KnownValues(unittest.TestCase):
         ref = mf.Hessian().kernel()
         np.testing.assert_allclose(mf.to_uks().Hessian().kernel(), ref, atol=1e-9, rtol=0)
 
+    def test_uks_empty_spin(self):
+        # H2+ has no occupied beta orbitals, including in the VV10 response.
+        mol = gto.M(atom='H 0 0 0; H 0 0 2', unit='Bohr', charge=1, spin=1,
+                    basis='6-31g', verbose=0)
+        mf = dft.UKS(mol, xc='wb97x-v')
+        mf.grids.level = 3
+        mf.nlcgrids.atom_grid = (30, 50)
+        mf.run(conv_tol=1e-12)
+        self.assertTrue(mf.converged)
+        h = mf.Hessian().kernel()
+        scanner = mf.nuc_grad_method().set(grid_response=True).as_scanner()
+        eps = 1e-3
+        gradients = []
+        for sign in (-1, 1):
+            coords = mol.atom_coords()
+            coords[1, 2] += sign * eps
+            m = mol.set_geom_(coords, unit='Bohr', inplace=False)
+            gradients.append(scanner(m)[1])
+            self.assertTrue(scanner.converged)
+        ref = (gradients[1] - gradients[0]) / (2*eps)
+        np.testing.assert_allclose(h[1, :, 2], ref, atol=5e-6, rtol=0)
+
     def test_uks_nlc_derivatives(self):
         mol = gto.M(atom='H 0 0 0; H 0 0 1.4; H .45 2.4 -.3', unit='Bohr',
                     spin=1, basis='6-31g', verbose=0)
