@@ -2,10 +2,11 @@
 One or two sentences: what changes and why.
 
 **Motivation and context**
-Link the related issue(s), e.g. `Fixes #1234`. If no issue exists, consider opening one first to provide the context (bug, unexpected behavior, missing feature, etc).
+Link the related issue(s). Use `Fixes #1234` when this PR should close the issue, or `Related to #1234` when it is related but should not close it. If no issue exists, consider opening one first to provide the context (bug, unexpected behavior, missing feature, etc). If no issue is linked, the PR description should provide enough information to understand the motivation and context, such as a bug reproducer.
 
-**How has this been tested?**
-- Test files (new, changed, or exercised):
+**Tests and benchmarks**
+- List the new or changed test files. Summarize how this PR is exercised by the tests, including any existing tests used.
+- For performance-motivated PRs, provide representative before/after benchmarks, including the command or script, workload/problem size, hardware and software environment, and threading settings.
 
 **Notes**
 Per the [AI policy](https://github.com/pyscf/pyscf/blob/master/AI_POLICY.md), briefly describe any AI assistance: the tool or agent used and what it was used for (code generation, testing, debugging, drafting, none).
