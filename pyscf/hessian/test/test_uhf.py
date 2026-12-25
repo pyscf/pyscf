@@ -42,6 +42,16 @@ def tearDownModule():
     del mol
 
 class KnownValues(unittest.TestCase):
+    def test_empty_occupied_spin(self):
+        def hessian_for_spin(spin):
+            ion = gto.M(atom='H 0 0 0; H 0 0 1', basis='6-31g', charge=1,
+                        spin=spin, verbose=0)
+            return scf.UHF(ion).run().Hessian().kernel()
+
+        h = hessian_for_spin(1)
+        self.assertEqual(h.shape, (2, 2, 3, 3))
+        numpy.testing.assert_allclose(h, hessian_for_spin(-1), atol=1e-10)
+
     def test_cphf_iterations_are_logged(self):
         # solve_mo1 passes the Hessian's logger to the CPHF solver, so its Krylov cycles reach the Hessian's stdout
         mf = scf.UHF(mol).run()

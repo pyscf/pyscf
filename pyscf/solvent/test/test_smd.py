@@ -49,6 +49,11 @@ def _check_smd(atom, e_ref, solvent='water'):
     mol.stdout.close()
     assert numpy.abs(e_cds - e_ref) < 1e-3
 
+class SolvationType(unittest.TestCase):
+    def test_default_solvation(self):
+        # The inherited PCM dispatch is independent of the Fortran CDS library.
+        self.assertEqual(smd.SMD(mol, solvent='water').solvation_type(), 'default')
+
 class KnownValues(unittest.TestCase):
     def setUp(self):
         if smd.libsolvent is None:
