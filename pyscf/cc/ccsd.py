@@ -127,10 +127,10 @@ def update_amps(mycc, t1, t2, eris):
     t1new += fov
 
     foo = fock[:nocc,:nocc] - numpy.diag(mo_e_o)
-    foo += .5 * numpy.einsum('ia,ja->ij', fock[:nocc,nocc:], t1)
+    foo += .5 * numpy.dot(fock[:nocc,nocc:], t1.T)
 
     fvv = fock[nocc:,nocc:] - numpy.diag(mo_e_v)
-    fvv -= .5 * numpy.einsum('ia,ib->ab', t1, fock[:nocc,nocc:])
+    fvv -= .5 * numpy.dot(t1.T, fock[:nocc,nocc:])
 
     if mycc.incore_complete:
         fswap = None
@@ -195,15 +195,16 @@ def update_amps(mycc, t1, t2, eris):
         fov[:,p0:p1] += numpy.einsum('kc,aikc->ia', t1, eris_voov) * 2
         fov[:,p0:p1] -= numpy.einsum('kc,akic->ia', t1, eris_voov)
 
-        tau  = numpy.einsum('ia,jb->ijab', t1[:,p0:p1]*.5, t1)
+        t1_outer = t1[:,p0:p1][:,None,:,None] * t1[None,:,None,:]
+        tau  = t1_outer * .5
         tau += t2[:,:,p0:p1]
         theta  = tau.transpose(1,0,2,3) * 2
         theta -= tau
         fvv -= lib.einsum('cjia,cjib->ab', theta.transpose(2,1,0,3), eris_voov)
         foo += lib.einsum('aikb,kjab->ij', eris_voov, theta)
-        tau = theta = None
+        theta = None
 
-        tau = t2[:,:,p0:p1] + numpy.einsum('ia,jb->ijab', t1[:,p0:p1], t1)
+        tau = t2[:,:,p0:p1] + t1_outer
         woooo += lib.einsum('ijab,aklb->ijkl', tau, eris_voov)
         tau = None
 
@@ -212,10 +213,12 @@ def update_amps(mycc, t1, t2, eris):
         with lib.call_in_background(update_wVooV, sync=not mycc.async_io) as update_wVooV:
             for q0, q1 in lib.prange(0, nvir, blksize):
                 tau  = t2[:,:,q0:q1] * .5
-                tau += numpy.einsum('ia,jb->ijab', t1[:,q0:q1], t1)
-                #:wVooV += lib.einsum('bkic,jkca->bija', eris_voov[:,:,:,q0:q1], tau)
+                if q0 == p0 and q1 == p1:
+                    tau += t1_outer
+                else:
+                    tau += t1[:,q0:q1][:,None,:,None] * t1[None,:,None,:]
                 update_wVooV(q0, q1, tau)
-        tau = update_wVooV = None
+        t1_outer = tau = update_wVooV = None
         def update_t2(q0, q1, tmp):
             t2new[:,:,q0:q1] += tmp.transpose(2,0,1,3)
             tmp *= .5
@@ -315,14 +318,16 @@ def _add_ovvv_(mycc, t1, t2, eris, fvv, t1new, t2new, fswap):
             p1 = min(nvir, p0+blksize)
             buf[:p1-p0] = eris.ovvv[:,p0:p1].transpose(1,0,2)
 
-    with lib.call_in_background(load_ovvv, sync=not mycc.async_io) as prefetch:
-        buf = numpy.empty((blksize,nocc,nvir_pair))
+    single_blk = blksize >= nvir
+    with lib.call_in_background(load_ovvv, sync=single_blk or (not mycc.async_io)) as prefetch:
         buf_prefetch = numpy.empty((blksize,nocc,nvir_pair))
+        buf = buf_prefetch if single_blk else numpy.empty((blksize,nocc,nvir_pair))
 
         load_ovvv(buf_prefetch, 0)
         for p0, p1 in lib.prange(0, nvir, blksize):
-            buf, buf_prefetch = buf_prefetch, buf
-            prefetch(buf_prefetch, p1)
+            if not single_blk:
+                buf, buf_prefetch = buf_prefetch, buf
+                prefetch(buf_prefetch, p1)
 
             eris_vovv = buf[:p1-p0]
 
@@ -333,16 +338,19 @@ def _add_ovvv_(mycc, t1, t2, eris, fvv, t1new, t2new, fswap):
             eris_vovv = lib.unpack_tril(eris_vovv.reshape((p1-p0)*nocc,nvir_pair))
             eris_vovv = eris_vovv.reshape(p1-p0,nocc,nvir,nvir)
 
-            fvv += 2*numpy.einsum('kc,ckab->ab', t1[:,p0:p1], eris_vovv)
-            fvv[:,p0:p1] -= numpy.einsum('kc,bkca->ab', t1, eris_vovv)
+            fvv += 2*lib.einsum('kc,ckab->ab', t1[:,p0:p1], eris_vovv)
+            fvv[:,p0:p1] -= lib.einsum('kc,bkca->ab', t1, eris_vovv)
 
             if not mycc.direct:
-                vvvo = eris_vovv.transpose(0,2,3,1).copy()
-                for i in range(nocc):
-                    tau = t2[i,:,p0:p1] + numpy.einsum('a,jb->jab', t1[i,p0:p1], t1)
-                    tmp = lib.einsum('jcd,cdbk->jbk', tau, vvvo)
-                    t2new[i] -= lib.einsum('ka,jbk->jab', t1, tmp)
-                    tau = tmp = None
+                blk = p1 - p0
+                vvvo = numpy.ascontiguousarray(eris_vovv.transpose(0,2,3,1))
+                tau = t2[:,:,p0:p1].copy()
+                tau += t1[:,None,p0:p1,None] * t1[None,:,None,:]
+                tmp = lib.ddot(tau.reshape(nocc*nocc, blk*nvir),
+                               vvvo.reshape(blk*nvir, nvir*nocc))
+                tmp = tmp.reshape(nocc*nocc*nvir, nocc)
+                t2new -= lib.ddot(tmp, t1).reshape(nocc, nocc, nvir, nvir).transpose(0,1,3,2)
+                tau = tmp = vvvo = None
 
             wVOov[p0:p1] = lib.einsum('biac,jc->bija', eris_vovv, t1)
 
@@ -576,7 +584,8 @@ def _contract_s4vvvv_t2(mycc, mol, vvvv, t2, out=None, verbose=None):
         nvir_pair = nvirb * (nvirb+1) // 2
         unit = nvira*nvir_pair*2 + nvirb**2*nvira/4 + 1
 
-        if mycc.async_io:
+        in_core_c = isinstance(vvvv, numpy.ndarray) and vvvv.flags.c_contiguous
+        if mycc.async_io and not in_core_c:
             fmap = lib.map_with_prefetch
             unit += nvira*nvir_pair
         else:
@@ -585,11 +594,18 @@ def _contract_s4vvvv_t2(mycc, mol, vvvv, t2, out=None, verbose=None):
         blksize = numpy.sqrt(max(BLKMIN**2, max_memory*.95e6/8/unit))
         blksize = int(min((nvira+3)/4, blksize))
 
-        def load(v_slice):
-            i0, i1 = v_slice
-            off0 = i0*(i0+1)//2
-            off1 = i1*(i1+1)//2
-            return numpy.asarray(vvvv[off0:off1], order='C')
+        if in_core_c:
+            def load(v_slice):
+                i0, i1 = v_slice
+                off0 = i0*(i0+1)//2
+                off1 = i1*(i1+1)//2
+                return vvvv[off0:off1]
+        else:
+            def load(v_slice):
+                i0, i1 = v_slice
+                off0 = i0*(i0+1)//2
+                off1 = i1*(i1+1)//2
+                return numpy.asarray(vvvv[off0:off1], order='C')
 
         tril2sq = lib.square_mat_in_trilu_indices(nvira)
         loadbuf = numpy.empty((blksize,blksize,nvirb,nvirb))
