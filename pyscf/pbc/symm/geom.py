@@ -18,6 +18,9 @@
 
 from functools import reduce
 import numpy as np
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import maximum_bipartite_matching
+from scipy.spatial import cKDTree
 
 from pyscf import __config__
 from pyscf import lib
@@ -98,29 +101,62 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
     for atm in atmgrp:
         if atm[-2:] == '_u':
             has_spin = True
-            atmgrp_spin_inv[atm] = atmgrp[atm[:-2] + '_d']
+            atmgrp_spin_inv[atm] = atm[:-2] + '_d'
         elif atm[-2:] == '_d':
             has_spin = True
-            atmgrp_spin_inv[atm] = atmgrp[atm[:-2] + '_u']
+            atmgrp_spin_inv[atm] = atm[:-2] + '_u'
         else:
-            atmgrp_spin_inv[atm] = atmgrp[atm]
+            atmgrp_spin_inv[atm] = atm
 
-    def test_trans(R, t, spin_inverse=False):
+    # Bound each fractional displacement using the Cartesian component tolerance.
+    scale = 1 / np.abs(np.linalg.inv(a)).sum(axis=0)
+    search_tol = tol + np.finfo(float).eps * scale.max()
+    wrapped = np.mod(coords * scale, scale)
+    # A negative value close to zero can round up to the box size.
+    wrapped[wrapped == scale] = 0
+    trees = {atm: cKDTree(wrapped[idx], boxsize=scale) for atm, idx in atmgrp.items()}
+    decimals = -int(np.log10(tol))
+
+    def test_trans_rounded(R, t, spin_inverse=False):
         for atm, idx in atmgrp.items():
-            x = coords[idx]
-            xt = np.dot(x, R.T) + t
-            if not spin_inverse:
-                x_xt = np.concatenate((x, xt))
-            else:
-                x_xt = np.concatenate((coords[atmgrp_spin_inv[atm]], xt))
-            x_xt = np.mod(x_xt, 1)
-            x_xt = np.round(x_xt, -np.log10(tol).astype(int))
-            x_xt = np.mod(x_xt, 1)
-            sorted_idx = np.lexsort(x_xt.T)
-            x_xt = x_xt[sorted_idx]
+            target_atm = atmgrp_spin_inv[atm] if spin_inverse else atm
+            target = atmgrp[target_atm]
+            if len(idx) != len(target):
+                return False
+            xt = np.dot(coords[idx], R.T) + t
+            x_xt = np.concatenate((coords[target], xt))
+            x_xt = np.mod(np.round(np.mod(x_xt, 1), decimals), 1)
+            x_xt = x_xt[np.lexsort(x_xt.T)]
             diff = np.dot(x_xt[::2] - x_xt[1::2], a)
             if (np.abs(diff) > tol).any():
                 return False
+        return True
+
+    def test_trans(R, t, spin_inverse=False):
+        for atm, idx in atmgrp.items():
+            target_atm = atmgrp_spin_inv[atm] if spin_inverse else atm
+            target = atmgrp[target_atm]
+            if len(idx) != len(target):
+                return False
+            xt = np.dot(coords[idx], R.T) + t
+            neighbors = trees[target_atm].query_ball_point(xt * scale, search_tol, p=np.inf)
+            counts = np.fromiter(map(len, neighbors), dtype=int)
+            if (counts == 0).any():
+                return False
+            src = np.repeat(np.arange(len(idx)), counts)
+            dst = np.concatenate(neighbors).astype(int)
+            diff = xt[src] - coords[np.asarray(target)[dst]]
+            diff -= np.rint(diff)
+            valid = (np.abs(np.dot(diff, a)) <= tol).all(axis=1)
+            if len(src) == len(idx):
+                if not valid.all() or np.unique(dst).size != len(idx):
+                    return False
+            else:
+                # Overlapping neighborhoods still require a one-to-one match.
+                graph = csr_matrix((valid[valid], (src[valid], dst[valid])),
+                                   shape=(len(idx), len(idx)))
+                if (maximum_bipartite_matching(graph) < 0).any():
+                    return False
         return True
 
     grp_len_min = min(len(v) for v in atmgrp.values())
@@ -129,25 +165,39 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
     x = coords[value]
     x_spin_inv = None
     if atm[-2:] in ['_u', '_d']:
-        x_spin_inv = coords[atmgrp_spin_inv[atm]]
+        x_spin_inv = coords[atmgrp[atmgrp_spin_inv[atm]]]
 
     from pyscf.pbc.symm.space_group import SPGElement
+    translation_tol = tol / np.abs(a).sum(axis=0).max()
     ops = []
     for rot in rotations:
         w = x - np.dot(x[0], rot.T)
         if x_spin_inv is not None:
             w_spin_inv = x_spin_inv - np.dot(x[0], rot.T)
             w = np.vstack((w, w_spin_inv))
-        w = np.mod(w, 1)
-        w = np.round(w, -np.log10(tol).astype(int))
-        w = np.mod(w, 1)
-        w = np.unique(w, axis=0)
-        for trans in w:
-            if test_trans(rot, trans):
+        w %= 1
+        rounded, inverse = np.unique(np.mod(w.round(decimals), 1), axis=0,
+                                     return_inverse=True)
+
+        # Preserve the existing recognition of approximate structures. For
+        # unmatched candidates, use the original coordinates and translations.
+        matched = np.zeros(len(rounded), dtype=bool)
+        for i, trans in enumerate(rounded):
+            if (test_trans_rounded(rot, trans) or
+                    (has_spin and test_trans_rounded(rot, trans, True))):
                 ops.append(SPGElement(rot, trans))
-            elif has_spin:
-                if test_trans(rot, trans, True):
-                    ops.append(SPGElement(rot, trans))
+                matched[i] = True
+
+        w = w[~matched[inverse]]
+        w[w >= 1 - translation_tol / 2] -= 1
+        accepted = set()
+        for trans in w:
+            key = tuple(np.rint(trans / translation_tol))
+            if key in accepted:
+                continue
+            if test_trans(rot, trans) or (has_spin and test_trans(rot, trans, True)):
+                ops.append(SPGElement(rot, trans))
+                accepted.add(key)
     return ops
 
 
