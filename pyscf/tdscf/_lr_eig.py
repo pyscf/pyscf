@@ -103,9 +103,11 @@ def eigh(aop, x0, precond, tol_residual=1e-5, lindep=1e-12, nroots=1,
 
     for icyc in range(max_cycle):
         xt, xt_idx = _qr(xt, lindep)
-        # Generate at most space_inc trial vectors
-        xt = xt[:space_inc]
-        xt_idx = xt_idx[:space_inc]
+        # Generate at most space_inc trial vectors. The initial guess is not
+        # truncated because its vectors are not sorted by energy.
+        if icyc > 0:
+            xt = xt[:space_inc]
+            xt_idx = xt_idx[:space_inc]
 
         row0 = len(xs)
         axt = aop(xt)
