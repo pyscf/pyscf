@@ -226,6 +226,30 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(abs(vj_c - vj_c_ref).max(), 0, 12)
         self.assertAlmostEqual(abs(vk_c - vk_c_ref).max(), 0, 12)
 
+    def test_get_jk_first_order_dm(self):
+        # dm = mo1 occ_coeff^T + occ_coeff mo1^T, tagged by the CPHF solver
+        numpy.random.seed(1)
+        nao = mol.nao_nr()
+        occ_coeff = [numpy.random.random((nao,5)), numpy.random.random((nao,3)),
+                     numpy.zeros((nao,0))]
+        mo1 = [numpy.random.random((2,)+c.shape) for c in occ_coeff]
+        dms = numpy.array([x.dot(c.T) + c.dot(x.T)
+                           for mo1s, c in zip(mo1, occ_coeff) for x in mo1s])
+        tagged = lib.tag_array(dms, mo1=mo1, occ_coeff=occ_coeff)
+
+        mf = scf.RHF(mol).density_fit(auxbasis='weigend')
+        for omega in (None, .3):
+            vj0, vk0 = mf.get_jk(mol, dms, hermi=1, omega=omega)
+            vj1, vk1 = mf.get_jk(mol, tagged, hermi=1, omega=omega)
+            self.assertAlmostEqual(abs(vj0-vj1).max(), 0, 9)
+            self.assertAlmostEqual(abs(vk0-vk1).max(), 0, 9)
+
+        # Integrals are read in small blocks
+        vk0 = mf.get_jk(mol, dms, hermi=1)[1]
+        with lib.temporary_env(mf.with_df, max_memory=0):
+            vk1 = mf.get_jk(mol, tagged, hermi=1)[1]
+        self.assertAlmostEqual(abs(vk0-vk1).max(), 0, 9)
+
     def test_df_jk_complex_dm(self):
         mol = gto.M(atom='H 0 0 0; H 0 0 1')
         mf = mol.RHF().run()

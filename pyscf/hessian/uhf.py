@@ -314,14 +314,16 @@ def gen_vind(mf, mo_coeff, mo_occ):
         mo1 = mo1.reshape(-1,nmoa*nocca+nmob*noccb)
         nset = len(mo1)
         dm1 = numpy.empty((2,nset,nao,nao))
+        mo1a = numpy.empty((nset,nao,nocca))
+        mo1b = numpy.empty((nset,nao,noccb))
         for i, x in enumerate(mo1):
-            xa = x[:nmoa*nocca].reshape(nmoa,nocca)
-            xb = x[nmoa*nocca:].reshape(nmob,noccb)
-            dma = reduce(numpy.dot, (mo_coeff[0], xa, mocca.T))
-            dmb = reduce(numpy.dot, (mo_coeff[1], xb, moccb.T))
+            mo1a[i] = mo_coeff[0].dot(x[:nmoa*nocca].reshape(nmoa,nocca))
+            mo1b[i] = mo_coeff[1].dot(x[nmoa*nocca:].reshape(nmob,noccb))
+            dma = numpy.dot(mo1a[i], mocca.T)
+            dmb = numpy.dot(mo1b[i], moccb.T)
             dm1[0,i] = dma + dma.T
             dm1[1,i] = dmb + dmb.T
-        v1 = vresp(dm1)
+        v1 = vresp(rhf_hess._tag_orbitals(dm1, [mo1a, mo1b], [mocca, moccb]))
         v1vo = numpy.empty_like(mo1)
         for i in range(nset):
             v1vo[i,:nmoa*nocca] = reduce(numpy.dot, (mo_coeff[0].T, v1[0,i], mocca)).ravel()

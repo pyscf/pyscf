@@ -1361,6 +1361,84 @@ def _format_uks_dm(dms):
             dmb = lib.tag_array(dmb, mo_coeff=mo_coeff[1], mo_occ=mo_occ[1])
     return dma, dmb
 
+def _nr_fxc_active_ao(ni, mol, grids, fxc, dms, max_memory=2000, cutoff=1e-10):
+    '''Contract the XC kernel with many symmetric density matrices. In small
+    blocks of grids, only a few AOs are not negligible.
+
+    Args:
+        fxc : array of shape (nspin,nvar,nspin,nvar,ngrids)
+        dms : real symmetric matrices of shape (nset,nao,nao) or (2,nset,nao,nao)
+
+    Kwargs:
+        cutoff : AOs smaller than this value are neglected in each block of grids
+
+    Returns:
+        XC matrices, in the same shape as dms
+    '''
+    nspin, nvar = fxc.shape[:2]
+    nao = dms.shape[-1]
+    dm = numpy.asarray(dms).reshape(nspin,-1,nao,nao)
+    nset = dm.shape[1]
+    comp = min(nvar, 4)
+    vmat = numpy.zeros(dm.shape)
+    # At most 36*BLKSIZE = 2016 grids. About 32 arrays of shape (ngrids,nao) are
+    # needed at most.
+    nblk = int(max_memory*1e6 / (32*nao*8*BLKSIZE))
+    blksize = max(4, min(nblk, grids.weights.size//BLKSIZE+1, 36)) * BLKSIZE
+    p1 = 0
+    for ao, mask, weight, coords \
+            in ni.block_loop(mol, grids, nao, int(comp > 1), max_memory=max_memory,
+                             blksize=blksize):
+        ngrids = weight.size
+        p0, p1 = p1, p1 + ngrids
+        if ao.ndim == 2:
+            ao = ao[numpy.newaxis]
+        ao_max = numpy.maximum(ao.max(axis=1), -ao.min(axis=1)).max(axis=0)
+        idx = numpy.where(ao_max > cutoff)[0]
+        nact = len(idx)
+        if nact == 0:
+            continue
+        ao = numpy.asarray(ao.transpose(0,2,1).take(idx, axis=1), order='C')
+        ao_t = ao.transpose(0,2,1)
+        active = numpy.ix_(idx, idx)
+        wfxc = fxc[:,:,:,:,p0:p1] * weight
+        buf = numpy.empty((min(nset,12)*nact,ngrids))
+
+        for i0, i1 in lib.prange(0, nset, 12):
+            n = i1 - i0
+            aow = buf[:n*nact].reshape(n,nact,ngrids)
+            rho1 = numpy.zeros((n,nspin,nvar,ngrids))
+            for s in range(nspin):
+                dm1 = numpy.array([x[active] for x in dm[s,i0:i1]]).reshape(n*nact,nact)
+                lib.dot(dm1, ao[0], c=buf[:n*nact])
+                for k in range(n):
+                    for i in range(comp):
+                        rho1[k,s,i] = _contract_rho(aow[k].T, ao_t[i])
+                    rho1[k,s,1:4] *= 2
+                if nvar == 5: # tau
+                    for i in (1,2,3):
+                        lib.dot(dm1, ao[i], c=buf[:n*nact])
+                        for k in range(n):
+                            rho1[k,s,4] += _contract_rho(aow[k].T, ao_t[i]) * .5
+
+            wv = lib.einsum('nsxg,sxtyg->ntyg', rho1, wfxc)
+            wv[:,:,0] *= .5  # vmat + vmat.T at the end
+            if nvar == 5:
+                wv[:,:,4] *= .25  # .5 of tau, and vmat + vmat.T
+            for s in range(nspin):
+                for k in range(n):
+                    _scale_ao(ao_t, wv[k,s,:comp], out=aow[k])
+                v = lib.dot(buf[:n*nact], ao[0].T)
+                if nvar == 5:
+                    for i in (1,2,3):
+                        for k in range(n):
+                            _scale_ao(ao_t[i], wv[k,s,4], out=aow[k])
+                        lib.dot(buf[:n*nact], ao[i].T, 1, v, 1)
+                for k, x in enumerate(v.reshape(n,nact,nact)):
+                    vmat[s,i0+k][active] += x
+    vmat = lib.hermi_sum(vmat.reshape(-1,nao,nao), axes=(0,2,1), inplace=True)
+    return vmat.reshape(dms.shape)
+
 nr_rks_vxc = nr_rks
 nr_uks_vxc = nr_uks
 
@@ -1488,6 +1566,12 @@ def nr_rks_fxc(ni, mol, grids, xc_code, dm0, dms, relativity=0, hermi=0,
     if fxc is None and xctype in ('LDA', 'GGA', 'MGGA'):
         fxc = ni.cache_xc_kernel1(mol, grids, xc_code, dm0, spin=0,
                                   max_memory=max_memory)[2]
+
+    if (getattr(dms, 'mo1', None) is not None and hermi == 1 and
+        xctype in ('LDA', 'GGA', 'MGGA')):
+        # First order density matrices of CPHF equations
+        fxc = fxc[None,:,None]
+        return _nr_fxc_active_ao(ni, mol, grids, fxc, dms, max_memory)
 
     make_rho1, nset, nao = ni._gen_rho_evaluator(mol, dms, hermi, False, grids)
 
@@ -1758,6 +1842,11 @@ def nr_uks_fxc(ni, mol, grids, xc_code, dm0, dms, relativity=0, hermi=0,
     if fxc is None and xctype in ('LDA', 'GGA', 'MGGA'):
         fxc = ni.cache_xc_kernel1(mol, grids, xc_code, dm0, spin=1,
                                   max_memory=max_memory)[2]
+
+    if (getattr(dms, 'mo1', None) is not None and hermi == 1 and
+        xctype in ('LDA', 'GGA', 'MGGA')):
+        # First order density matrices of CPHF equations
+        return _nr_fxc_active_ao(ni, mol, grids, fxc, dms, max_memory)
 
     dma, dmb = _format_uks_dm(dms)
     nao = dma.shape[-1]

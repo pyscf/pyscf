@@ -342,6 +342,14 @@ def solve_mo1(mf, mo_energy, mo_coeff, mo_occ, h1ao,
         mo1 = e1 = None
     return mo1s, e1s
 
+def _tag_orbitals(dm1, mo1, occ_coeff):
+    '''Attach the orbitals of dm1 = mo1 occ_coeff^T + occ_coeff mo1^T, to evaluate
+    DF exchange and XC integrals efficiently'''
+    if dm1.shape[-1] <= 2*max(x.shape[1] for x in occ_coeff):
+        # In minimal basis, there is little to gain from the occupied orbitals
+        return dm1
+    return lib.tag_array(dm1, mo1=mo1, occ_coeff=occ_coeff)
+
 def gen_vind(mf, mo_coeff, mo_occ):
     nao, nmo = mo_coeff.shape
     mocc = mo_coeff[:,mo_occ>0]
@@ -351,10 +359,12 @@ def gen_vind(mf, mo_coeff, mo_occ):
         mo1 = mo1.reshape(-1,nmo,nocc)
         nset = len(mo1)
         dm1 = numpy.empty((nset,nao,nao))
+        mo1_ao = numpy.empty((nset,nao,nocc))
         for i, x in enumerate(mo1):
-            dm = reduce(numpy.dot, (mo_coeff, x*2, mocc.T)) # *2 for double occupancy
+            mo1_ao[i] = mo_coeff.dot(x*2) # *2 for double occupancy
+            dm = numpy.dot(mo1_ao[i], mocc.T)
             dm1[i] = dm + dm.T
-        v1 = vresp(dm1)
+        v1 = vresp(_tag_orbitals(dm1, [mo1_ao], [mocc]))
         v1vo = numpy.empty_like(mo1)
         for i, x in enumerate(v1):
             v1vo[i] = reduce(numpy.dot, (mo_coeff.T, x, mocc))
