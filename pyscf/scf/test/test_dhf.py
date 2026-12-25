@@ -81,6 +81,13 @@ class KnownValues(unittest.TestCase):
         s = mf.get_ovlp()
         self.assertAlmostEqual(numpy.linalg.norm(s), 6.9961451281502809, 9)
 
+    def test_rkb_linear_dependency(self):
+        basis = gto.basis.load('def2-svp', 'Be')
+        be = gto.M(atom='Be', basis=basis + [basis[0]], verbose=0)
+        mf = scf.dhf.DHF(be)
+        self.assertAlmostEqual(mf.kernel(), -14.55655214655, 8)
+        self.assertTrue(mf.converged)
+
     def test_1e(self):
         mf = scf.dhf.HF1e(mol)
         self.assertAlmostEqual(mf.scf(), -23.888778707255078, 7)
@@ -205,6 +212,22 @@ class KnownValues(unittest.TestCase):
         vj0 = numpy.einsum('ijkl,lk->ij', eri0, dm[0])
         vk0 = numpy.einsum('ijkl,jk->il', eri0, dm[0])
         vj, vk = scf.dhf.get_jk(h4, dm[0], hermi=0, coulomb_allow='LLLL')
+        self.assertAlmostEqual(abs(vj0 - vj).max(), 0, 12)
+        self.assertAlmostEqual(abs(vk0 - vk).max(), 0, 12)
+
+    def test_get_jk_batch_screening(self):
+        mol = gto.M(atom='H 0 0 0; H 0 0 1', basis='sto3g', verbose=0)
+        mf = mol.DHF()
+        n2c = mol.nao_2c()
+        n4c = n2c * 2
+        dm = numpy.zeros((3,n4c,n4c), dtype=numpy.complex128)
+        dm[0,n2c,2] = 1j
+        dm[1,n2c,n2c] = 1
+        dm[2,0,n2c+2] = 1
+
+        vj, vk = mf.get_jk(dm=dm, hermi=0)
+        mf.screening = False
+        vj0, vk0 = mf.get_jk(dm=dm, hermi=0)
         self.assertAlmostEqual(abs(vj0 - vj).max(), 0, 12)
         self.assertAlmostEqual(abs(vk0 - vk).max(), 0, 12)
 

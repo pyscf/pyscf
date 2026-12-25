@@ -21,6 +21,7 @@ from functools import reduce
 import numpy
 import scipy.linalg
 from pyscf import lib
+from pyscf import spinor
 from pyscf.gto import mole
 from pyscf.lib import logger
 from pyscf.scf import hf, ghf, dhf
@@ -365,9 +366,10 @@ def get_jk(mol, dm, hermi=1, mf_opt=None, with_j=True, with_k=True, omega=None):
     '''non-relativistic J/K matrices (without SSO,SOO etc) in the j-adapted
     spinor basis.
     '''
-    vj, vk = _vhf.rdirect_mapdm('int2e_spinor', 's8',
-                                ('ji->s2kl', 'jk->s1il'), dm, 1,
-                                mol._atm, mol._bas, mol._env, mf_opt)
+    with mol.with_range_coulomb(omega):
+        vj, vk = _vhf.rdirect_mapdm('int2e_spinor', 's8',
+                                    ('ji->s2kl', 'jk->s1il'), dm, 1,
+                                    mol._atm, mol._bas, mol._env, mf_opt)
     vj = vj.reshape(dm.shape)
     vk = vk.reshape(dm.shape)
     return dhf._jk_triu_(mol, vj, vk, hermi)
@@ -492,7 +494,7 @@ class SCF(hf.SCF):
             with mol.with_range_coulomb(omega):
                 self._opt[omega] = self.init_direct_scf(mol)
         vhfopt = self._opt.get(omega)
-        vj, vk = get_jk(mol, dm, hermi, vhfopt, with_j, with_k)
+        vj, vk = get_jk(mol, dm, hermi, vhfopt, with_j, with_k, omega)
         logger.timer(self, 'vj and vk', *t0)
         return vj, vk
 
@@ -612,8 +614,28 @@ class UHF(SCF):
 X2C_UHF = UHF
 
 class RHF(SCF):
-    check_linear_dependency = dhf.RDHF.check_linear_dependency
     _eigh = dhf.RDHF._eigh
+
+    def check_linear_dependency(self, s, verbose=None):
+        log = logger.new_logger(self, verbose)
+        # iop=0: the columns of x form a Kramers basis, as _eigh requires
+        e, v = spinor.kramers.eigh(self.mol, s)
+        if log is not None:
+            abs_e = abs(e)
+            emax = abs_e.max()
+            emin = abs_e.min()
+            c = emax / emin
+            log.debug('cond(S) = %s', c)
+            if c > 1e10:
+                log.warn('Singularity detected in the overlap matrix. '
+                         'SCF may be inaccurate and difficult to converge.')
+
+        if hf.remove_overlap_zero_eigenvalue:
+            mask = e > hf.overlap_zero_eigenvalue_threshold
+            x = v[:,mask] / numpy.sqrt(e[mask])
+        else:
+            x = v / numpy.sqrt(e)
+        return x
 
     def to_ks(self, xc='HF'):
         '''Convert the input mean-field object to an X2C-KS object.
