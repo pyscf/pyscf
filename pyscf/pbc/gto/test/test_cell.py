@@ -606,6 +606,43 @@ class KnownValues(unittest.TestCase):
         ao_value = cell.pbc_eval_gto("GTOval_ip_cart", coords, kpts=cell.make_kpts([3]*3))
         self.assertAlmostEqual(lib.fp(ao_value), (0.38051517609460028+0.062526488684770759j), 9)
 
+    def test_eval_gto_atoms_outside_cell(self):
+        cell = pgto.M(
+            atom='He .3 .2 .1; He 1.7 1.1 2.3; He 3.9 4.2 5.5',
+            a=[[5., 0., 0.], [1., 6., 0.], [0., 1., 7.]],
+            unit='Bohr', precision=1e-12, verbose=0,
+            basis=[[0, [.8, 1.]], [1, [.6, 1.]]])
+        a = cell.lattice_vectors()
+        Ls = np.array([[3., -2., 0.], [-4., 1., 5.], [0., 0., 0.]]).dot(a)
+        shifted = cell.copy()
+        shifted.set_geom_(cell.atom_coords() + Ls, unit='Bohr')
+        kpts = cell.make_kpts([2, 3, 1])
+        coords = cell.get_uniform_grids([8, 9, 10])
+        ao_loc = cell.ao_loc
+        ao_atom = np.repeat(cell._bas[:,0], ao_loc[1:] - ao_loc[:-1])
+        phase = np.exp(-1j * kpts.dot(Ls.T))[:,ao_atom]
+
+        ref = cell.pbc_eval_gto('GTOval', coords)
+        ao = shifted.pbc_eval_gto('GTOval', coords)
+        self.assertAlmostEqual(abs(ao - ref).max(), 0, 12)
+
+        ref = np.asarray(cell.pbc_eval_gto('GTOval', coords, kpts=kpts))
+        ao = np.asarray(shifted.pbc_eval_gto('GTOval', coords, kpts=kpts))
+        self.assertAlmostEqual(abs(ao - ref * phase[:,None,:]).max(), 0, 12)
+
+        ref = np.asarray(cell.pbc_eval_gto('GTOval_ip', coords, kpts=kpts))
+        ao = np.asarray(shifted.pbc_eval_gto('GTOval_ip', coords, kpts=kpts))
+        self.assertAlmostEqual(abs(ao - ref * phase[:,None,None,:]).max(), 0, 12)
+
+        cell.dimension = shifted.dimension = 1
+        cell.low_dim_ft_type = shifted.low_dim_ft_type = 'inf_vacuum'
+        cell.build(False, False)
+        Ls = np.array([[3., 0., 0.], [-4., 0., 0.], [0., 0., 0.]]).dot(a)
+        shifted.set_geom_(cell.atom_coords() + Ls, unit='Bohr')
+        ref = cell.pbc_eval_gto('GTOval', coords)
+        ao = shifted.pbc_eval_gto('GTOval', coords)
+        self.assertAlmostEqual(abs(ao - ref).max(), 0, 12)
+
     def test_eval_gto1(self):
         cell = pgto.M(a=np.eye(3)*2.5, atom='He 0.0 0.0 0.0', basis='''
 S

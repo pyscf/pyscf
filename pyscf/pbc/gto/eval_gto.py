@@ -208,10 +208,12 @@ def get_lattice_Ls(cell, nimgs=None, rcut=None, dimension=None, discard=True):
     a = cell.lattice_vectors()
     atom_coords = cell.atom_coords()
     scaled_atom_coords = np.linalg.solve(a.T, atom_coords.T).T
+    atom_Ts = np.zeros((cell.natm, 3), dtype=int)
+    atom_Ts[:,:dimension] = np.floor(scaled_atom_coords[:,:dimension] + 1e-9)
+    scaled_atom_coords = scaled_atom_coords - atom_Ts
+    atom_coords = scaled_atom_coords.dot(a)
     atom_boundary_max = scaled_atom_coords[:,:dimension].max(axis=0)
     atom_boundary_min = scaled_atom_coords[:,:dimension].min(axis=0)
-    atom_boundary_max[atom_boundary_max > 1] = 1
-    atom_boundary_min[atom_boundary_min <-1] = -1
     atom_bound1 = np.diag(atom_boundary_max).dot(a[:dimension])
     atom_bound2 = np.diag(atom_boundary_min).dot(a[:dimension])
 
@@ -252,6 +254,11 @@ def get_lattice_Ls(cell, nimgs=None, rcut=None, dimension=None, discard=True):
     grids2atm[~edge_filter2[:,:,1],1] -= edge_ub[1]
     grids2atm[~edge_filter2[:,:,2],2] -= edge_ub[2]
     grids2atm[edge_filter1 & edge_filter2] = 0.
-    Ls_mask = (np.linalg.norm(grids2atm[:,:,:dimension], axis=2) < rcut).any(axis=0)
-    Ls = Ls[Ls_mask]
+    Ls_mask = np.linalg.norm(grids2atm[:,:,:dimension], axis=2) < rcut
+    if not atom_Ts.any():
+        Ls = Ls[Ls_mask.any(axis=0)]
+    else:
+        Ts = np.vstack([Ts[Ls_mask[ia]] - atom_Ts[ia] for ia in range(cell.natm)])
+        Ts = np.unique(Ts, axis=0)
+        Ls = np.dot(Ts[:,:dimension], a[:dimension])
     return np.asarray(Ls, order='C')
