@@ -677,6 +677,111 @@ class KnownValues(unittest.TestCase):
         reference = _get_vnlc_deriv1_numerical(hess, mf.mo_coeff, mf.mo_occ, 2000)
         np.testing.assert_allclose(actual, reference, atol=2e-7)
 
+    def test_uks_closed_shell_limit(self):
+        mf = self.make_nlc_reference()
+        ref = mf.Hessian().kernel()
+        np.testing.assert_allclose(mf.to_uks().Hessian().kernel(), ref, atol=1e-9, rtol=0)
+
+    def test_uks_nlc_derivatives(self):
+        mol = gto.M(atom='H 0 0 0; H 0 0 1.4; H .45 2.4 -.3', unit='Bohr',
+                    spin=1, basis='6-31g', verbose=0)
+        mf = dft.UKS(mol, xc='0.5*wb97m-v')
+        mf.grids.level = 0
+        mf.nlcgrids.atom_grid = (10, 14)
+        mf.small_rho_cutoff = 0
+        mf.run()
+        self.assertTrue(mf.converged)
+
+        # At fixed AO density, the CPU Hessian keeps the grid fixed for the
+        # energy curvature and moves it with the atoms for the Fock derivative.
+        dm = mf.make_rdm1().sum(axis=0)
+        eps = 1e-4
+        energies, moving_energies, potentials = [], [], []
+        for sign in (-1, 0, 1):
+            coords = mol.atom_coords()
+            coords[2, 1] += sign * eps
+            m = mol.set_geom_(coords, unit='Bohr', inplace=False)
+            energies.append(mf._numint.nr_nlc_vxc(m, mf.nlcgrids, mf.xc, dm)[1])
+            if sign:
+                grids = dft.gen_grid.Grids(m)
+                grids.atom_grid = mf.nlcgrids.atom_grid
+                grids.build()
+                _, e, v = mf._numint.nr_nlc_vxc(m, grids, mf.xc, dm)
+                moving_energies.append(e)
+                potentials.append(v)
+        e2 = (energies[0] - 2*energies[1] + energies[2]) / eps**2
+        v1 = (potentials[1] - potentials[0]) / (2*eps)
+
+        # Subtract at the same orbitals to isolate the VV10 terms.
+        for response, values in ((False, energies), (True, moving_energies)):
+            g = mf.nuc_grad_method().set(grid_response=response).kernel()
+            g0 = mf.copy().set(nlc=0).nuc_grad_method().set(grid_response=response).kernel()
+            ref = (values[-1] - values[0]) / (2*eps)
+            self.assertAlmostEqual(g[2, 1] - g0[2, 1], ref, delta=1e-9)
+
+        for ks in (mf, mf.density_fit()):
+            with self.subTest(method=type(ks).__name__):
+                h = ks.Hessian()
+                h0 = ks.copy().set(nlc=0).Hessian()
+                partial = h.partial_hess_elec() - h0.partial_hess_elec()
+                self.assertAlmostEqual(partial[2, 2, 1, 1], e2, delta=1e-8)
+                f = h.make_h1(ks.mo_coeff, ks.mo_occ)
+                f0 = h0.make_h1(ks.mo_coeff, ks.mo_occ)
+                for s in (0, 1):
+                    np.testing.assert_allclose(f[s][2, 1] - f0[s][2, 1], v1, atol=1e-9, rtol=0)
+
+    def test_uks_vv10_hessian(self):
+        mol = gto.M(atom='H 0 0 0; H 0 0 1.4; H .45 2.4 -.3', unit='Bohr',
+                    spin=1, basis='6-31g', verbose=0)
+        mf = dft.UKS(mol, xc='0*PBE,0*PBE')
+        mf.nlc = 'vv10'
+        mf.grids.atom_grid = (3, 6)
+        mf.nlcgrids.atom_grid = (16, 50)
+        mf.run(conv_tol=1e-12)
+        self.assertTrue(mf.converged)
+        atoms = [1, 0]
+        h = mf.Hessian().kernel(atmlst=atoms)
+        dm = mf.make_rdm1().sum(axis=0)
+        fixed = mf.nlcgrids.copy()
+        scanner = mf.nuc_grad_method().set(grid_response=True).as_scanner()
+        eps = 1e-3
+        gradients, energies = [], []
+        for sign in (-1, 1):
+            coords = mol.atom_coords()
+            coords[1, 2] += sign * eps
+            m = mol.set_geom_(coords, unit='Bohr', inplace=False)
+            e, g = scanner(m)
+            self.assertTrue(scanner.converged)
+            gradients.append(g)
+            # Replace only the fixed-density nuclear curvature. This leaves
+            # the moving-grid Fock derivative and the SCF response unchanged.
+            moving = scanner.base.nlcgrids
+            nlc = mf._numint.nr_nlc_vxc
+            energies.append(e - nlc(m, moving, mf.nlc, dm)[1] + nlc(m, fixed, mf.nlc, dm)[1])
+        e2 = (energies[0] - 2*mf.e_tot + energies[1]) / eps**2
+        self.assertAlmostEqual(h[0, 0, 2, 2], e2, delta=1e-6)
+        ref = (gradients[1] - gradients[0]) / (2*eps)
+        # The small NLC grid limits agreement with moving-grid gradients.
+        np.testing.assert_allclose(h[0, :, 2], ref[atoms], atol=6e-5)
+
+    def test_scaled_nlc_hessian(self):
+        mf = self.make_nlc_reference()
+        scaled = mf.copy().set(xc='0.5*wb97x-v')
+        for deriv in (_get_enlc_deriv2, _get_vnlc_deriv1):
+            ref = deriv(mf.Hessian(), mf.mo_coeff, mf.mo_occ, 2000)
+            actual = deriv(scaled.Hessian(), mf.mo_coeff, mf.mo_occ, 2000)
+            np.testing.assert_allclose(actual, 0.5 * ref, atol=1e-12, rtol=0)
+
+        # Differentiate the scaled VV10 potential with respect to the density.
+        dm = mf.make_rdm1()
+        dm1 = np.eye(mf.mol.nao)
+        eps = 1e-5
+        v = [scaled._numint.nr_nlc_vxc(mf.mol, mf.nlcgrids, scaled.xc, dm + s * eps * dm1)[2]
+             for s in (-1, 1)]
+        resp = scaled.gen_response(hermi=1)(dm1)
+        resp0 = scaled.gen_response(hermi=1, with_nlc=False)(dm1)
+        np.testing.assert_allclose(resp - resp0, (v[1] - v[0]) / (2*eps), atol=1e-9, rtol=0)
+
     def test_numerical_energy_curvature(self):
         mf = self.make_nlc_reference()
         hess = mf.Hessian()

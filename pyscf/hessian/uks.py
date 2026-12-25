@@ -42,8 +42,6 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
     mol = hessobj.mol
     mf = hessobj.base
     ni = mf._numint
-    if mf.do_nlc():
-        raise NotImplementedError('UKS Hessian for NLC functional')
 
     if mo_energy is None: mo_energy = mf.mo_energy
     if mo_occ is None:    mo_occ = mf.mo_occ
@@ -71,6 +69,10 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
 
     mem_now = lib.current_memory()[0]
     max_memory = max(2000, mf.max_memory*.9-mem_now)
+    if mf.do_nlc():
+        enlc = rks_hess._get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory)
+        de2 += enlc[numpy.ix_(atmlst, atmlst)]
+
     veffa_diag, veffb_diag = _get_vxc_diag(hessobj, mo_coeff, mo_occ, max_memory)
     if hybrid and omega != 0:
         with mol.with_range_coulomb(omega):
@@ -148,6 +150,12 @@ def make_h1(hessobj, mo_coeff, mo_occ, chkfile=None, atmlst=None, verbose=None):
     mem_now = lib.current_memory()[0]
     max_memory = max(2000, mf.max_memory*.9-mem_now)
     h1aoa, h1aob = _get_vxc_deriv1(hessobj, mo_coeff, mo_occ, max_memory)
+    if mf.do_nlc():
+        # VV10 depends on the total density, so both spins see the same potential.
+        vnlc = rks_hess._get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory)
+        h1aoa += vnlc
+        h1aob += vnlc
+        vnlc = None
     aoslices = mol.aoslice_by_atom()
     for i0, ia in enumerate(atmlst):
         shl0, shl1, p0, p1 = aoslices[ia]

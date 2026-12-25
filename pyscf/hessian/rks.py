@@ -887,6 +887,24 @@ def contract_d2rhodAdB_d2gammadAdB(d3mu_dr3, d2mu_dr2, dmu_dr, mu, drho_dr, dm0,
 
     return d2e_rho_dAdB + 2 * d2e_gamma_dAdB
 
+def _nlc_coeff(mf):
+    ni = mf._numint
+    xc_code = mf.xc if ni.is_nlc(mf.xc) else mf.nlc
+    nlc_coefs = ni.nlc_coeff(xc_code)
+    if len(nlc_coefs) != 1:
+        raise NotImplementedError('Additive NLC')
+    return nlc_coefs[0]
+
+def _nlc_deriv_inputs(mf, mo_coeff, mo_occ):
+    dm0 = mf.make_rdm1(mo_coeff, mo_occ)
+    if dm0.ndim == 3:  # VV10 uses the sum of the UKS spin densities.
+        dm0 = dm0[0] + dm0[1]
+
+    grids = mf.nlcgrids
+    if grids.coords is None:
+        grids.build()
+    return dm0, grids, _nlc_coeff(mf)
+
 def _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
     """
         Equation notation follows:
@@ -897,22 +915,7 @@ def _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
 
     mol = hessobj.mol
     mf = hessobj.base
-
-    mocc = mo_coeff[:,mo_occ>0]
-    dm0 = 2 * mocc @ mocc.T
-
-    grids = mf.nlcgrids
-    if grids.coords is None:
-        grids.build()
-
-    if mf._numint.is_nlc(mf.xc):
-        xc_code = mf.xc
-    else:
-        xc_code = mf.nlc
-    nlc_coefs = mf._numint.nlc_coeff(xc_code)
-    if len(nlc_coefs) != 1:
-        raise NotImplementedError('Additive NLC')
-    nlc_pars, fac = nlc_coefs[0]
+    dm0, grids, (nlc_pars, fac) = _nlc_deriv_inputs(mf, mo_coeff, mo_occ)
 
     kappa_prefactor = nlc_pars[0] * 1.5 * numpy.pi * (9 * numpy.pi)**(-1.0/6.0)
     C_in_omega = nlc_pars[1]
@@ -1096,7 +1099,7 @@ def _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
     d2e += contract("Adg,BDg->ABdD",   drho_dA,   f_rho_A_i * grids_weights)
     d2e += contract("Adg,BDg->ABdD", dgamma_dA, f_gamma_A_i * grids_weights)
 
-    return d2e
+    return fac * d2e
 
 def _get_vxc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
     mol = hessobj.mol
@@ -1298,21 +1301,7 @@ def _get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
     mf = hessobj.base
     natm = mol.natm
 
-    mocc = mo_coeff[:,mo_occ>0]
-    dm0 = 2 * mocc @ mocc.T
-
-    grids = mf.nlcgrids
-    if grids.coords is None:
-        grids.build()
-
-    if mf._numint.is_nlc(mf.xc):
-        xc_code = mf.xc
-    else:
-        xc_code = mf.nlc
-    nlc_coefs = mf._numint.nlc_coeff(xc_code)
-    if len(nlc_coefs) != 1:
-        raise NotImplementedError('Additive NLC')
-    nlc_pars, fac = nlc_coefs[0]
+    dm0, grids, (nlc_pars, fac) = _nlc_deriv_inputs(mf, mo_coeff, mo_occ)
 
     kappa_prefactor = nlc_pars[0] * 1.5 * numpy.pi * (9 * numpy.pi)**(-1.0/6.0)
     C_in_omega = nlc_pars[1]
@@ -1838,6 +1827,8 @@ def _get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
                 vmat[i_atom, :, :, :] += dF_ao
                 dF_ao = None
 
+    if fac != 1:
+        vmat *= fac
     return vmat
 
 def cache_nlc_kernel(mf, mol, grids, mo_coeff=None, mo_occ=None, dm0=None,
@@ -1888,14 +1879,7 @@ def cache_nlc_kernel(mf, mol, grids, mo_coeff=None, mo_occ=None, dm0=None,
         grids.build()
 
     ni = mf._numint
-    if ni.is_nlc(mf.xc):
-        xc_code = mf.xc
-    else:
-        xc_code = mf.nlc
-    nlc_coefs = ni.nlc_coeff(xc_code)
-    if len(nlc_coefs) != 1:
-        raise NotImplementedError('Additive NLC')
-    nlc_pars, fac = nlc_coefs[0]
+    nlc_pars, _ = _nlc_coeff(mf)
 
     kappa_prefactor = nlc_pars[0] * 1.5 * numpy.pi * (9 * numpy.pi)**(-1.0/6.0)
     C_in_omega = nlc_pars[1]
@@ -2198,6 +2182,9 @@ def get_vnlc_resp1(mf, mol, dm0, dm1s, max_memory,
                 vmat[i_dm + i_dm1_batch, :, :] += V_munu
                 V_munu = None
 
+    _, fac = _nlc_coeff(mf)
+    if fac != 1:
+        vmat *= fac
     if output_in_2d:
         vmat = vmat.reshape((mol.nao, mol.nao))
 
