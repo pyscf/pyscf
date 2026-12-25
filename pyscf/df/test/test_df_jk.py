@@ -194,6 +194,38 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(abs(vj0-vj1).max(), 0, 12)
         self.assertAlmostEqual(lib.fp(vj0), -194.15910890730052, 9)
 
+    def test_hermi2_real_and_complex(self):
+        numpy.random.seed(2)
+        nao = mol.nao_nr()
+        a = numpy.random.random((3, nao, nao))
+        dm_real = a - a.transpose(0, 2, 1)
+        mf = scf.RHF(mol).density_fit(auxbasis='weigend')
+        mf.with_df.blockdim = 16
+        vj0 = mf.get_j(mol, dm_real, hermi=2)
+        self.assertIsNone(mf.with_df._cderi)
+        self.assertEqual(vj0.shape, dm_real.shape)
+        self.assertEqual(vj0.dtype, numpy.float64)
+        self.assertEqual(abs(vj0).max(), 0)
+        vj1, vk1 = mf.get_jk(mol, dm_real, hermi=2)
+        vj_ref, vk_ref = mf.get_jk(mol, dm_real, hermi=0)
+        self.assertEqual(vj1.shape, dm_real.shape)
+        self.assertEqual(vj1.dtype, numpy.float64)
+        self.assertEqual(abs(vj1).max(), 0)
+        self.assertAlmostEqual(abs(vj_ref).max(), 0, 12)
+        self.assertAlmostEqual(abs(vk1 - vk_ref).max(), 0, 12)
+        vj2 = mf.get_j(mol, dm_real, hermi=2)
+        self.assertEqual(vj2.shape, dm_real.shape)
+        self.assertEqual(vj2.dtype, numpy.float64)
+        self.assertEqual(abs(vj2).max(), 0)
+
+        b = numpy.random.random((2, nao, nao))
+        dm_cplx = (a[:2] - a[:2].transpose(0, 2, 1)) + 1j * (b + b.transpose(0, 2, 1))
+        vj_c, vk_c = mf.get_jk(mol, dm_cplx, hermi=2)
+        vj_c_ref, vk_c_ref = mf.get_jk(mol, dm_cplx, hermi=0)
+        self.assertGreater(abs(vj_c.imag).max(), 1e-2)
+        self.assertAlmostEqual(abs(vj_c - vj_c_ref).max(), 0, 12)
+        self.assertAlmostEqual(abs(vk_c - vk_c_ref).max(), 0, 12)
+
     def test_df_jk_complex_dm(self):
         mol = gto.M(atom='H 0 0 0; H 0 0 1')
         mf = mol.RHF().run()
