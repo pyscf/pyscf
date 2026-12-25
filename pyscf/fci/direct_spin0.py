@@ -249,12 +249,6 @@ def kernel_ms0(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     pspace_size = min(num_dets, pspace_size)
     nroots = min(num_dets, nroots)
     na = cistring.num_strings(norb, nelec[0])
-    addr = [0]
-    pw = pv = None
-    if pspace_size > 0 and norb < 64:
-        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
-        pw, pv = fci.eig(h0)
-
     if getattr(fci, 'sym_allowed_idx', None):
         # Remove symmetry forbidden elements
         sym_idx = numpy.hstack(fci.sym_allowed_idx)
@@ -267,7 +261,11 @@ def kernel_ms0(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
         log.warn('Not enough memory for FCI solver. '
                  'The minimal requirement is %.0f MB', hdiag.size*60e-6)
 
-    if pspace_size >= civec_size and ci0 is None and not davidson_only:
+    addr = [0]
+    pw = pv = None
+    if pspace_size >= civec_size and ci0 is None and not davidson_only and pspace_size > 0 and norb < 64:
+        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
+        pw, pv = fci.eig(h0)
         e = []
         civec = []
         for i in range(pspace_size):
@@ -294,20 +292,31 @@ def kernel_ms0(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     h2e = fci.absorb_h1e(h1e, eri, norb, nelec, .5)
     if hop is None:
         cpu0 = [logger.process_clock(), logger.perf_counter()]
-        def hop(c):
-            hc = fci.contract_2e(h2e, c.reshape(na,na), norb, nelec, link_index)
-            cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
-            return hc.ravel()
+        if (sym_idx is None and getattr(fci.contract_2e, '__func__', None) is FCISolver.contract_2e
+                and nelec[0] <= 2 and nelec[1] <= 2 and (nelec[0] + nelec[1]) >= 2
+                and norb >= 8 and h2e.dtype == numpy.float64
+                and (norb ** 4) * 16 < max_memory * 1e6):
+            _fast_hop = direct_spin1._make_low_nelec_hop(h2e, norb, nelec, spin0=True)
+            def hop(c):
+                hc = _fast_hop(c)
+                cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
+                return hc
+        else:
+            def hop(c):
+                hc = fci.contract_2e(h2e, c.reshape(na,na), norb, nelec, link_index)
+                cpu0[:] = log.timer_debug1('contract_2e', *cpu0)
+                return hc.ravel()
 
     def init_guess():
         if callable(getattr(fci, 'get_init_guess', None)):
             return fci.get_init_guess(norb, nelec, nroots, hdiag)
         else:
+            init_addr = addr if len(addr) >= nroots else numpy.argsort(hdiag)[:nroots]
             x0 = []
             for i in range(nroots):
                 x = numpy.zeros((na,na))
-                addra = addr[i] // na
-                addrb = addr[i] % na
+                addra = init_addr[i] // na
+                addrb = init_addr[i] % na
                 if addra == addrb:
                     x[addra,addrb] = 1
                 else:
