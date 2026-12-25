@@ -332,6 +332,33 @@ class KnownValues(unittest.TestCase):
             forces.append(other.nuc_grad_method().kernel())
         numpy.testing.assert_allclose(hess[1, :, 2, :], (forces[0]-forces[1])/(2*eps), atol=2e-6)
 
+    def test_vxc_deriv1_inactive_orbitals(self):
+        # The molecules are separated along x because grids are sorted by x first.
+        # In most blocks, all orbitals of one molecule are negligible.
+        mol = gto.M(atom='''
+            O 0 0     0; H 0 -.757   .587; H 0 .757   .587
+            O 12 0    0; H 12 -.757  .587; H 12 .757  .587''',
+            basis='6-31g', spin=4)
+        # The orbitals of the two molecules are degenerate. With spin=4, both
+        # orbitals of each pair are occupied, and the density is well defined.
+        h1e = mol.intor('int1e_kin') + mol.intor('int1e_nuc')
+        for xc, ref in (('svwn', 1.0037333746253), ('b88,p86', 1.2242199388805),
+                        ('tpss', 0.5441411539347)):
+            mf = dft.KS(mol, xc=xc)
+            mf.grids.level = 1
+            mo_energy, mo_coeff = mf.eig(numpy.array([h1e, h1e]), mol.intor('int1e_ovlp'))
+            mo_occ = mf.get_occ(mo_energy, mo_coeff)
+            v1 = uks_hess._get_vxc_deriv1(mf.Hessian(), mo_coeff, mo_occ, 2000)
+            self.assertAlmostEqual(lib.fp(numpy.array(v1)), ref, 6)
+            # Compare to the results without removing any orbitals
+            mf._numint.fxc_ao_cutoff = -1
+            v0 = uks_hess._get_vxc_deriv1(mf.Hessian(), mo_coeff, mo_occ, 2000)
+            self.assertAlmostEqual(abs(numpy.array(v1)-numpy.array(v0)).max(), 0, 11)
+            # The response of the XC potential disappears without any orbitals
+            mf._numint.fxc_ao_cutoff = 1e9
+            v0 = uks_hess._get_vxc_deriv1(mf.Hessian(), mo_coeff, mo_occ, 2000)
+            self.assertTrue(abs(numpy.array(v1)-numpy.array(v0)).max() > 1e-2)
+
 
 if __name__ == "__main__":
     print("Full Tests for UKS Hessian")
