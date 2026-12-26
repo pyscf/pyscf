@@ -45,8 +45,8 @@ mol = gto.M(atom = '''O 0 0 0; 1 0 1 0; H 0 0 1''',
 #
 # Different basis for same type of elements (different atoms).
 # Tag the atoms with special characters 1234567890~!@#$%^&*()_+.?:<>[]{}|  to
-# distinguish different atoms.  If the basis set of tagged atom is not
-# specified in the basis dict, the default basis will be taken.
+# distinguish different atoms.  The basis for a specific tagged atom takes
+# precedence over the element's basis; 'default' is used only if neither is set.
 # In the following input, sto3g basis will be assigned to H:1, 631g basis will
 # be assigned to H@2
 #
@@ -59,7 +59,7 @@ mol = gto.M(atom = '''O 0 0 0; H:1 0 1 0; H@2 0 0 1''',
 #
 mol = gto.M(
     atom = '''O 0 0 0; H1 0 1 0; H2 0 0 1''',
-    basis = {'default': '6-31g', 'H2': 'sto3g'}
+    basis = {'default': '6-31g', 'H': 'ccpvdz', 'H2': 'sto3g'}
 )
 
 #

@@ -4033,9 +4033,12 @@ def _parse_default_basis(basis, uniq_atoms):
         _basis = {a: basis for a in uniq_atoms}
     elif 'default' in basis:
         default_basis = basis['default']
-        _basis = {a: default_basis for a in uniq_atoms}
-        _basis.update(basis)
-        del _basis['default']
+        # Normalize explicit keys before assigning each actual atom its basis.
+        # Materialize inherited entries: downstream consumers index by atom label.
+        explicit = {_atom_symbol(k): v for k, v in basis.items() if k != 'default'}
+        _basis = {a: explicit.get(a, explicit.get(_rm_digit(a), default_basis))
+                  for a in uniq_atoms}
+        _basis.update(explicit)
     else:
         _basis = basis
     return _basis
