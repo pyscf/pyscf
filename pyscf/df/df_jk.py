@@ -381,6 +381,51 @@ def get_jk(dfobj, dm, hermi=0, with_j=True, with_k=True, direct_scf_tol=1e-13):
                          null, ctypes.c_int(0))
                     vk[k] += lib.dot(buf1.T, buf1)
             t1 = log.timer_debug1('jk', *t1)
+
+    elif hermi == 1 and getattr(dm, 'mo1', None) is not None:
+        # First order density matrices, dm = mo1 occ_coeff^T + occ_coeff mo1^T
+        #:v1 = numpy.einsum('pij,jo->poi', cderi, mo1)
+        #:v0 = numpy.einsum('pij,jo->poi', cderi, occ_coeff)
+        #:vk = numpy.einsum('poi,poj->ij', v1, v0); vk = vk + vk.T
+        mo1 = [[numpy.asarray(x, order='F') for x in mo1s] for mo1s in dm.mo1]
+        occ_coeff = [numpy.asarray(x, order='F') for x in dm.occ_coeff]
+        assert sum(len(x) for x in mo1) == nset
+        nocc_max = max(x.shape[1] for x in occ_coeff)
+
+        def half_transform(eri1, orbo, out):
+            naux, nocc = eri1.shape[0], orbo.shape[1]
+            buf = out[:naux*nocc]
+            fdrv(ftrans, fmmm,
+                 buf.ctypes.data_as(ctypes.c_void_p),
+                 eri1.ctypes.data_as(ctypes.c_void_p),
+                 orbo.ctypes.data_as(ctypes.c_void_p),
+                 ctypes.c_int(naux), ctypes.c_int(nao),
+                 (ctypes.c_int*4)(0, nocc, 0, nao),
+                 null, ctypes.c_int(0))
+            return buf
+
+        max_memory = dfobj.max_memory - lib.current_memory()[0]
+        blksize = max(4, int(min(dfobj.blockdim, max_memory*.3e6/8/(nao**2+nocc_max*nao*2))))
+        buf0 = numpy.empty((blksize*nocc_max,nao))
+        buf1 = numpy.empty((blksize*nocc_max,nao))
+        for eri1 in dfobj.loop(blksize):
+            naux, nao_pair = eri1.shape
+            assert (nao_pair == nao*(nao+1)//2)
+            if compute_j:
+                # uses numpy.matmul
+                vj += dmtril.dot(eri1.T).dot(eri1)
+
+            k = 0
+            for orbo, mo1s in zip(occ_coeff, mo1):
+                if orbo.shape[1] > 0:
+                    v0 = half_transform(eri1, orbo, buf0)
+                    for i, x in enumerate(mo1s):
+                        v1 = half_transform(eri1, x, buf1)
+                        lib.dot(v1.T, v0, 1, vk[k+i], 1)
+                k += len(mo1s)
+            t1 = log.timer_debug1('jk', *t1)
+        vk = lib.hermi_sum(vk, axes=(0,2,1), inplace=True)
+
     else:
         #:vk = numpy.einsum('pij,jk->pki', cderi, dm)
         #:vk = numpy.einsum('pki,pkj->ij', cderi, vk)

@@ -242,6 +242,27 @@ class KnownValues(unittest.TestCase):
 #        self.assertAlmostEqual(abs(hess[1,:,2] - (e1-e2)/0.0002*lib.param.BOHR).max(), 0, 5)
 
 
+    def test_gen_vind(self):
+        # Compared to the response of the density matrices without orbitals
+        mol = gto.M(atom='O 0 0 0; H 0 -.757 .587; H 0 .757 .587', basis='6-31g', verbose=0)
+        nao = mol.nao
+        rng = numpy.random.RandomState(1)
+        for mf, hess in ((mol.RKS(xc='b3lyp'), hessian.rhf),
+                         (mol.UKS(xc='b3lyp'), hessian.uhf)):
+            mf = mf.density_fit()
+            mf.grids.level = 0
+            mf.run()
+            mo_coeff = mf.mo_coeff.reshape(-1,nao,nao)
+            nspin = len(mo_coeff)
+            mocc = mo_coeff[:,:,:5]
+            mo1 = rng.rand(6, nspin, nao, 5)
+            dm1 = numpy.einsum('spq,nsqi,sri->snpr', mo_coeff, mo1, mocc) * (2/nspin)
+            dm1 = dm1 + dm1.transpose(0,1,3,2)
+            v1 = mf.gen_response(hermi=1)(dm1.reshape(mf.mo_occ.shape[:-1]+(6,nao,nao)))
+            ref = numpy.einsum('spq,snpr,sri->nsqi', mo_coeff, v1.reshape(dm1.shape), mocc)
+            v = hess.gen_vind(mf, mf.mo_coeff, mf.mo_occ)(mo1)
+            self.assertAlmostEqual(abs(v.reshape(ref.shape) - ref).max(), 0, 9)
+
 if __name__ == "__main__":
     print("Full Tests for RHF Hessian")
     unittest.main()

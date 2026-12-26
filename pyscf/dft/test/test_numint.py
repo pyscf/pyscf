@@ -766,6 +766,44 @@ class KnownValues(unittest.TestCase):
         assert  ref_rho.shape == (2, 5, mf.grids.coords.shape[0])
         assert numpy.max(numpy.abs(test_rho - ref_rho)) < 1e-11
 
+    def test_fxc_first_order_dm(self):
+        # dm = mo1 occ_coeff^T + occ_coeff mo1^T, tagged by the CPHF solver.
+        # In two distant molecules, half of the AOs are zero in most blocks
+        mol = gto.M(atom='''O 0 0 0; H 0 -.757 .587; H 0 .757 .587
+                    O 0 0 15; H 0 -.757 15.587; H 0 .757 15.587''', basis='6-31g')
+        nao = mol.nao
+        numpy.random.seed(1)
+        grids = dft.gen_grid.Grids(mol)
+        grids.level = 0
+        grids.build()
+        ni = dft.numint.NumInt()
+        occ_coeff = [numpy.random.random((nao,nocc)) * .1 for nocc in (4, 3)]
+        mo1 = [numpy.random.random((14,)+c.shape) for c in occ_coeff]
+        dms = numpy.array([[x.dot(c.T) + c.dot(x.T) for x in mo1s]
+                           for mo1s, c in zip(mo1, occ_coeff)])
+        dm0 = numpy.array([c.dot(c.T) for c in occ_coeff])
+        for xc in ('svwn', 'pbe', 'm06l'):
+            fxc = ni.cache_xc_kernel1(mol, grids, xc, dm0[0], spin=0)[2]
+            tagged = lib.tag_array(dms[0], mo1=mo1[:1], occ_coeff=occ_coeff[:1])
+            v0 = ni.nr_rks_fxc(mol, grids, xc, dm0[0], dms[0], hermi=1, fxc=fxc)
+            v1 = ni.nr_rks_fxc(mol, grids, xc, dm0[0], tagged, hermi=1, fxc=fxc)
+            self.assertAlmostEqual(abs(v0-v1).max(), 0, 9)
+
+            fxc = ni.cache_xc_kernel1(mol, grids, xc, dm0, spin=1)[2]
+            tagged = lib.tag_array(dms, mo1=mo1, occ_coeff=occ_coeff)
+            v0 = ni.nr_uks_fxc(mol, grids, xc, dm0, dms, hermi=1, fxc=fxc)
+            v1 = ni.nr_uks_fxc(mol, grids, xc, dm0, tagged, hermi=1, fxc=fxc,
+                               max_memory=0) # small blocks
+            self.assertAlmostEqual(abs(v0-v1).max(), 0, 9)
+
+        # fxc_ao_cutoff=0 keeps all AOs. A huge value neglects all of them
+        ni.fxc_ao_cutoff = 0
+        v1 = ni.nr_uks_fxc(mol, grids, xc, dm0, tagged, hermi=1, fxc=fxc)
+        self.assertAlmostEqual(abs(v0-v1).max(), 0, 11)
+        ni.fxc_ao_cutoff = 1e9
+        v1 = ni.nr_uks_fxc(mol, grids, xc, dm0, tagged, hermi=1, fxc=fxc)
+        self.assertEqual(abs(v1).max(), 0)
+
 
 if __name__ == "__main__":
     print("Test numint")
