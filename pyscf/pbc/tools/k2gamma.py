@@ -97,7 +97,9 @@ def get_phase(cell, kpts, kmesh=None, wrap_around=False):
     adapted basis.
     '''
     if kmesh is None:
-        kmesh = kpts_to_kmesh(cell, kpts)
+        # The Gamma transformation needs the exact k-point mesh, not the
+        # overlap-bounded supercell used by density fitting.
+        kmesh = kpts_to_kmesh(cell, kpts, bound_by_supmol=False)
     R_vec_abs = translation_vectors_for_kmesh(cell, kmesh, wrap_around)
 
     NR = len(R_vec_abs)
