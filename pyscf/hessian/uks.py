@@ -82,14 +82,16 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
     t1 = log.timer_debug1('contracting int2e_ipip1', *t1)
 
     aoslices = mol.aoslice_by_atom()
-    vxca, vxcb = _get_vxc_deriv2(hessobj, mo_coeff, mo_occ, max_memory)
+    de2 += _get_exc_deriv2(hessobj, mo_coeff, mo_occ, atmlst, max_memory)
     for i0, ia in enumerate(atmlst):
         shl0, shl1, p0, p1 = aoslices[ia]
+        de2[i0,i0] += numpy.einsum('xypq,pq->xy', veffa_diag[:,:,p0:p1], dm0a[p0:p1])*2
+        de2[i0,i0] += numpy.einsum('xypq,pq->xy', veffb_diag[:,:,p0:p1], dm0b[p0:p1])*2
 
-        veffa = vxca[ia]
-        veffb = vxcb[ia]
-        shls_slice = (shl0, shl1) + (0, mol.nbas)*3
         if hybrid and omega != 0:
+            shls_slice = (shl0, shl1) + (0, mol.nbas)*3
+            veffa = numpy.zeros((3, 3, nao, nao))
+            veffb = numpy.zeros((3, 3, nao, nao))
             with mol.with_range_coulomb(omega):
                 vk1a, vk1b, vk2a, vk2b = \
                         _get_jk(mol, 'int2e_ip1ip2', 9, 's1',
@@ -111,17 +113,14 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
             veffa -= (alpha-hyb) * vk1a.transpose(0,2,1).reshape(3,3,nao,nao)
             veffb -= (alpha-hyb) * vk1b.transpose(0,2,1).reshape(3,3,nao,nao)
             t1 = log.timer_debug1('range-separated int2e_ipvip1 for atom %d'%ia, *t1)
-        vk1a = vk1b = vk2a = vk2b = None
+            vk1a = vk1b = vk2a = vk2b = None
+            for j0, ja in enumerate(atmlst[:i0+1]):
+                q0, q1 = aoslices[ja][2:]
+                de2[i0,j0] += numpy.einsum('xypq,pq->xy', veffa[:,:,q0:q1], dm0a[q0:q1])*2
+                de2[i0,j0] += numpy.einsum('xypq,pq->xy', veffb[:,:,q0:q1], dm0b[q0:q1])*2
 
-        de2[i0,i0] += numpy.einsum('xypq,pq->xy', veffa_diag[:,:,p0:p1], dm0a[p0:p1])*2
-        de2[i0,i0] += numpy.einsum('xypq,pq->xy', veffb_diag[:,:,p0:p1], dm0b[p0:p1])*2
-        for j0, ja in enumerate(atmlst[:i0+1]):
-            q0, q1 = aoslices[ja][2:]
-            de2[i0,j0] += numpy.einsum('xypq,pq->xy', veffa[:,:,q0:q1], dm0a[q0:q1])*2
-            de2[i0,j0] += numpy.einsum('xypq,pq->xy', veffb[:,:,q0:q1], dm0b[q0:q1])*2
-
-        for j0 in range(i0):
-            de2[j0,i0] = de2[i0,j0].T
+            for j0 in range(i0):
+                de2[j0,i0] = de2[i0,j0].T
 
     log.timer('UKS partial hessian', *time0)
     return de2
@@ -319,6 +318,7 @@ def _get_vxc_diag(hessobj, mo_coeff, mo_occ, max_memory):
     return vmata, vmatb
 
 def _get_vxc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
+    # Not used in PySCF any more (see _get_exc_deriv2). Kept for external packages.
     mol = hessobj.mol
     mf = hessobj.base
     if hessobj.grids is not None:
@@ -504,6 +504,85 @@ def _get_vxc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
             vmatb[ia,:,:,:,p0:p1] += ipipb[:,:,p0:p1].transpose(1,0,3,2)
 
     return vmata, vmatb
+
+def _get_exc_deriv2(hessobj, mo_coeff, mo_occ, atmlst, max_memory):
+    '''UKS version of rks._get_exc_deriv2: avoids (natm,3,3,nao,nao) arrays
+    and concatenate copies, with sequential alpha/beta ao_dm0.'''
+    mol = hessobj.mol
+    mf = hessobj.base
+    if hessobj.grids is not None:
+        grids = hessobj.grids
+    else:
+        grids = mf.grids
+    if grids.coords is None:
+        grids.build(with_non0tab=True)
+
+    nao = mo_coeff[0].shape[0]
+    ni = mf._numint
+    xctype = ni._xc_type(mf.xc)
+    atmlst = list(atmlst)
+    natm = len(atmlst)
+    de2 = numpy.zeros((natm,natm,3,3))
+    if natm == 0 or xctype not in ('LDA', 'GGA', 'MGGA'):
+        return de2
+
+    aoslices = mol.aoslice_by_atom()
+    shls_slice = (0, mol.nbas)
+    ao_loc = mol.ao_loc_nr()
+    dm0a, dm0b = mf.make_rdm1(mo_coeff, mo_occ)
+    ao_deriv = 1 if xctype == 'LDA' else 2
+    ncomp = {'LDA': 1, 'GGA': 4, 'MGGA': 5}[xctype]
+    blksize = rks_hess._exc_deriv2_blksize(max_memory, nao, ao_deriv, natm*3, ncomp, 2,
+                                           grids.coords.shape[0])
+    ipipa = numpy.zeros((3,3,nao,nao))
+    ipipb = numpy.zeros((3,3,nao,nao))
+    for ao, mask, weight, coords \
+            in ni.block_loop(mol, grids, nao, ao_deriv, max_memory, blksize=blksize):
+        if xctype == 'LDA':
+            rhoa = ni.eval_rho2(mol, ao[0], mo_coeff[0], mo_occ[0], mask, xctype)
+            rhob = ni.eval_rho2(mol, ao[0], mo_coeff[1], mo_occ[1], mask, xctype)
+            vxc, fxc = ni.eval_xc_eff(mf.xc, (rhoa,rhob), 2, xctype=xctype)[1:3]
+            wv = weight * vxc[:,0]
+            rks_hess._lda_ipip_dot_(ipipa, mol, ao, wv[0], mask, ao_loc)
+            rks_hess._lda_ipip_dot_(ipipb, mol, ao, wv[1], mask, ao_loc)
+            wf = weight * fxc[:,0,:,0]
+            rhoa = rhob = vxc = fxc = wv = None
+        else:
+            ao_rho = ao[:4] if xctype == 'GGA' else ao[:10]
+            rhoa = ni.eval_rho2(mol, ao_rho, mo_coeff[0], mo_occ[0], mask, xctype)
+            rhob = ni.eval_rho2(mol, ao_rho, mo_coeff[1], mo_occ[1], mask, xctype)
+            vxc, fxc = ni.eval_xc_eff(mf.xc, (rhoa,rhob), 2, xctype=xctype)[1:3]
+            wv = weight * vxc
+            wv[:,0] *= .5
+            for ipip, w in ((ipipa, wv[0]), (ipipb, wv[1])):
+                aow = rks_grad._make_dR_dao_w(ao, w)
+                rks_hess._d1d2_dot_(ipip, mol, aow, ao[1:4], mask, ao_loc, False)
+                aow = None
+                if xctype == 'MGGA':
+                    rks_hess._tau_ipip_dot_(ipip, mol, ao, w[4]*.25, mask, ao_loc)
+            fxc *= weight
+            wf = fxc.reshape(ncomp*2, ncomp*2, -1)
+            rhoa = rhob = vxc = fxc = wv = None
+
+        # Fill alpha and beta slices directly into one 4D buffer (no concatenate copy)
+        # and compute ao_dm0a / ao_dm0b one spin at a time to halve peak memory.
+        rho1 = numpy.empty((natm, 3, ncomp*2, ao.shape[1]))
+        for s_idx, dm0s in enumerate((dm0a, dm0b)):
+            if xctype == 'LDA':
+                ao_dm0s = numint._dot_ao_dm(mol, ao[0], dm0s, mask, shls_slice, ao_loc)
+            else:
+                ao_dm0s = [numint._dot_ao_dm(mol, ao[i], dm0s, mask, shls_slice, ao_loc)
+                           for i in range(4)]
+            rks_hess._fill_dR_rho1_atoms_(
+                rho1[:, :, s_idx*ncomp:(s_idx+1)*ncomp],
+                ao, ao_dm0s, atmlst, aoslices, xctype)
+            ao_dm0s = None
+        rks_hess._contract_rho1_fxc_rho1_(de2, rho1.reshape(natm*3, ncomp*2, -1), wf)
+        rho1 = wf = None
+
+    rks_hess._contract_ipip_dm_(de2, [ipipa, ipipb], [dm0a, dm0b], atmlst, aoslices,
+                                xctype != 'LDA')
+    return de2
 
 def _get_vxc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
     mol = hessobj.mol

@@ -129,6 +129,54 @@ class KnownValues(unittest.TestCase):
         h1 = df_hess.kernel()
         self.assertAlmostEqual(abs(href - h1).max(), 0, 4)
 
+    def _check_partial_atmlst(self, mf):
+        atmlst = [2, 0]
+        mf.conv_tol = 1e-12
+        mf.kernel()
+        hobj = mf.Hessian()
+        for response in (0, 1, 2):
+            hobj.auxbasis_response = response
+            full = hobj.partial_hess_elec()
+            sub = hobj.partial_hess_elec(atmlst=atmlst)
+            with self.subTest(xc=getattr(mf, 'xc', 'hf'), auxbasis_response=response):
+                self.assertEqual(sub.shape, (2, 2, 3, 3))
+                self.assertAlmostEqual(
+                    abs(sub - full[numpy.ix_(atmlst, atmlst)]).max(), 0, 8)
+
+    def test_df_restricted_partial_atmlst(self):
+        self._check_partial_atmlst(mol.RHF().density_fit())
+        for xc in ('pbe', 'm06l', 'b3lyp', 'wb97m_v'):
+            mf = mol.RKS(xc=xc).density_fit()
+            mf.grids.level = 0
+            mf.nlcgrids.level = 0
+            self._check_partial_atmlst(mf)
+
+    def test_df_unrestricted_partial_atmlst(self):
+        mol1 = mol.copy()
+        mol1.charge = 1
+        mol1.spin = 1
+        mol1.build()
+        self._check_partial_atmlst(mol1.UHF().density_fit())
+        for xc in ('pbe', 'm06l', 'b3lyp', 'camb3lyp'):
+            mf = mol1.UKS(xc=xc).density_fit()
+            mf.grids.level = 0
+            self._check_partial_atmlst(mf)
+
+    def test_df_kernel_partial_atmlst(self):
+        atmlst = [2, 0]
+        mol1 = mol.copy()
+        mol1.charge = 1
+        mol1.spin = 1
+        mol1.build()
+        for mf in (mol.RKS(xc='b3lyp').density_fit(), mol1.UKS(xc='b3lyp').density_fit()):
+            mf.grids.level = 0
+            mf.conv_tol = 1e-12
+            mf.kernel()
+            full = mf.Hessian().kernel()
+            sub = mf.Hessian().kernel(atmlst=atmlst)
+            self.assertEqual(sub.shape, (2, 2, 3, 3))
+            self.assertAlmostEqual(abs(sub - full[numpy.ix_(atmlst, atmlst)]).max(), 0, 6)
+
 if __name__ == "__main__":
     print("Full Tests for df.hessian")
     unittest.main()

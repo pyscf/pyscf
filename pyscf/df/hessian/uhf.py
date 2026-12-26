@@ -138,8 +138,8 @@ def _partial_hess_ejk(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
     rhokb_ip1_IkP = ftmp.create_group('rhokb_ip1_IkP')
     rhoka_ip1_PkI = ftmp.create_group('rhoka_ip1_PkI')
     rhokb_ip1_PkI = ftmp.create_group('rhokb_ip1_PkI')
-    rhoj1 = np.empty((mol.natm,naux,3))
-    wj1 = np.empty((mol.natm,naux,3))
+    rhoj1 = np.empty((len(atmlst),naux,3))
+    wj1 = np.empty((len(atmlst),naux,3))
     for i0, ia in enumerate(atmlst):
         shl0, shl1, p0, p1 = aoslices[ia]
         shls_slice = (shl0, shl1, 0, nbas, 0, auxmol.nbas)
@@ -150,12 +150,12 @@ def _partial_hess_ejk(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
         rho_ip1[p0:p1] = tmp_ip1.transpose(2,3,0,1)
         if with_k:
             tmp = lib.einsum('pykl,li->ikpy', tmp_ip1, dm0a)
-            rhoka_ip1_IkP['%.4d'%ia] = tmp
-            rhoka_ip1_PkI['%.4d'%ia] = tmp.transpose(2,1,0,3)
+            rhoka_ip1_IkP['%.4d'%i0] = tmp
+            rhoka_ip1_PkI['%.4d'%i0] = tmp.transpose(2,1,0,3)
             tmp = None
             tmp = lib.einsum('pykl,li->ikpy', tmp_ip1, dm0b)
-            rhokb_ip1_IkP['%.4d'%ia] = tmp
-            rhokb_ip1_PkI['%.4d'%ia] = tmp.transpose(2,1,0,3)
+            rhokb_ip1_IkP['%.4d'%i0] = tmp
+            rhokb_ip1_PkI['%.4d'%i0] = tmp.transpose(2,1,0,3)
             tmp = None
     ej = lib.einsum('ipx,jpy->ijxy', rhoj1, wj1) * 4
     ek = np.zeros_like(ej)
@@ -163,6 +163,8 @@ def _partial_hess_ejk(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
     rhoj1 = wj1 = None
 
     if with_k:
+        # _load_dim0 stacks only the AOs of the atoms in atmlst
+        ao_idx = np.hstack([np.arange(*aoslices[ia][2:]) for ia in atmlst])
         vk2a_buf = 0
         vk2b_buf = 0
         for shl0, shl1, nL in aux_ranges:
@@ -214,10 +216,14 @@ def _partial_hess_ejk(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
         # (10|0)(0|10) without response of RI basis
         if with_k:
             int3c_ip1 = get_int3c_ip1(shls_slice)
-            vk1a = lib.einsum('xijp,ikpy->xykj', int3c_ip1, _load_dim0(rhoka_ip1_IkP, p0, p1))
-            vk1b = lib.einsum('xijp,ikpy->xykj', int3c_ip1, _load_dim0(rhokb_ip1_IkP, p0, p1))
-            vk1a[:,:,:,p0:p1] += vk2a_buf[:,:,:,p0:p1]
-            vk1b[:,:,:,p0:p1] += vk2b_buf[:,:,:,p0:p1]
+            vk1a = np.zeros((3,3,nao,nao))
+            vk1a[:,:,ao_idx] = lib.einsum('xijp,ikpy->xykj', int3c_ip1,
+                                          _load_dim0(rhoka_ip1_IkP, p0, p1))
+            vk1a[:,:,ao_idx,p0:p1] += vk2a_buf[:,:,:,p0:p1]
+            vk1b = np.zeros((3,3,nao,nao))
+            vk1b[:,:,ao_idx] = lib.einsum('xijp,ikpy->xykj', int3c_ip1,
+                                          _load_dim0(rhokb_ip1_IkP, p0, p1))
+            vk1b[:,:,ao_idx,p0:p1] += vk2b_buf[:,:,:,p0:p1]
         t1 = log.timer_debug1('contracting int2e_ip1ip2 for atom %d'%ia, *t1)
         int3c_ip1 = None
 
@@ -274,7 +280,8 @@ def _partial_hess_ejk(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
                 wk1_IpJ = lib.einsum('ipyk,kj->ipyj', wka_ip2_Ipk[p0:p1], dm0a)
                 wk1_IpJ+= lib.einsum('ipyk,kj->ipyj', wkb_ip2_Ipk[p0:p1], dm0b)
                 rho2c_PQ = lib.einsum('pxij,qji->xqp', wk1_Pij, rhok0_PJI)
-            for j0, (q0, q1) in enumerate(auxslices[:,2:]):
+            for j0, ja in enumerate(atmlst):
+                q0, q1 = auxslices[ja][2:]
                 # (10|1)(0|00)
                 _ej  = np.einsum('xp,p->x', wj11_p[:,q0:q1], rhoj0_P[q0:q1]).reshape(3,3)
                 # (10|0)(0|1)(0|00)
@@ -347,7 +354,8 @@ def _partial_hess_ejk(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
                 rho2c_1 -= tmp
                 rho2c_1 -= tmp.transpose(0,2,1)
                 int3c_ip2 = tmp = None
-            for j0, (q0, q1) in enumerate(auxslices[:,2:]):
+            for j0, ja in enumerate(atmlst):
+                q0, q1 = auxslices[ja][2:]
                 _ej  = 0
                 # (00|0)(1|1)(0|00)
                 # (00|0)(1|0)(0|1)(0|00)
