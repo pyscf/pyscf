@@ -361,6 +361,45 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(lib.fp(vxc[0]), 22.767504283729778, 8)
         self.assertAlmostEqual(lib.fp(vxc[1]), 22.767504283729778, 8)
 
+    def test_nr_rks_rvv10(self):
+        method = dft.RKS(h2o)
+        dm = method.get_init_guess()
+        method.xc = 'wB97M-rV'
+        method.grids.prune = None
+        method.grids.atom_grid = {"H": (30, 86), "O": (30, 86),}
+        method.nlcgrids.prune = None
+        method.nlcgrids.atom_grid = {"H": (20, 50), "O": (20, 50),}
+        method.dump_flags()
+        vxc = method.get_veff(h2o, dm)
+        self.assertAlmostEqual(lib.fp(vxc), 22.76709135461036, 8)
+
+        method._eri = None
+        method.max_memory = 0
+        vxc = method.get_veff(h2o, dm)
+        self.assertAlmostEqual(lib.fp(vxc), 22.76709135461036, 8)
+
+        # SCAN-rVV10 of Libxc, and SCAN with rVV10 added through nlc
+        method.xc = 'scan_rvv10'
+        vxc = method.get_veff(h2o, dm)
+        method.xc = 'scan'
+        method.nlc = 'rvv10'
+        method._numint.nlc_pars = (15.7, 0.0093)
+        self.assertAlmostEqual(abs(method.get_veff(h2o, dm) - vxc).max(), 0, 9)
+
+    def test_nr_uks_rvv10(self):
+        method = dft.UKS(h2o)
+        dm = method.get_init_guess()
+        dm = (dm[0], dm[0])
+        method.xc = 'wB97M-rV'
+        method.grids.prune = None
+        method.grids.atom_grid = {"H": (30, 86), "O": (30, 86),}
+        method.nlcgrids.prune = None
+        method.nlcgrids.atom_grid = {"H": (20, 50), "O": (20, 50),}
+        method.dump_flags()
+        vxc = method.get_veff(h2o, dm)
+        self.assertAlmostEqual(lib.fp(vxc[0]), 22.76709135461036, 8)
+        self.assertAlmostEqual(lib.fp(vxc[1]), 22.76709135461036, 8)
+
     def test_nr_rks_rsh(self):
         method = dft.RKS(h2o)
         dm = method.get_init_guess()
@@ -384,6 +423,15 @@ class KnownValues(unittest.TestCase):
         assert method.do_nlc() == False
         vxc = method.get_veff(h2o, dm, dm, vxc)
         self.assertAlmostEqual(lib.fp(vxc), 23.05881308880983, 8)
+
+    def test_nlc_pbc_only(self):
+        # The vdW-DF kernels are only implemented in pyscf.pbc.dft. For
+        # molecules they must raise instead of dropping the nonlocal term.
+        method = dft.RKS(h2o, xc='vdw-df2')
+        self.assertRaises(NotImplementedError, method.kernel)
+        method = dft.RKS(h2o, xc='pbe')
+        method.nlc = 'vdw-df'
+        self.assertRaises(NotImplementedError, method.kernel)
 
     def test_nr_rks_nlc_small_memory(self):
         method = dft.RKS(h2o)

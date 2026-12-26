@@ -36,6 +36,7 @@ except (ImportError, OSError):
 
 from pyscf.dft.gen_grid import BLKSIZE, NBINS, CUTOFF, ALIGNMENT_UNIT, make_mask
 from pyscf.dft import xc_deriv
+from pyscf.scf import dispersion
 from pyscf import __config__
 
 libdft = lib.load_library('libdft')
@@ -553,6 +554,117 @@ def _vv10nlc(rho, coords, vvrho, vvweight, vvcoords, nlc_pars):
     vxc[0,threshind] = Beta+F+1.5*(U*dKdR+W*dW0dR)
     vxc[1,threshind] = 1.5*W*dW0dG
     return exc,vxc
+
+def _rvv10_q_theta(n, gamma, nlc_pars):
+    '''The local quantities of rVV10, q = w0/kappa and theta = n kappa^(-3/2),
+    for the density n and gamma = |grad n|^2, with the derivatives dq/dn,
+    dq/dgamma and dtheta/dn.
+    '''
+    # kappa = b 3pi/2 (n/9pi)^(1/6)
+    # w0 = sqrt(C |grad n/n|^4 + 4pi n/3)
+    Pi43 = 4. * numpy.pi / 3.
+    Bvv, Cvv = nlc_pars
+    Kvv = Bvv * 1.5 * numpy.pi * ((9. * numpy.pi)**(-1./6.))
+    kappa = Kvv * n**(1./6.)
+    w0tmp = Cvv * gamma**2 / n**4
+    w0 = (w0tmp + Pi43 * n)**.5
+    q = w0 / kappa
+    dqdn = (0.5 * Pi43 * n - 2 * w0tmp) / (n * w0 * kappa) - q / (6 * n)
+    dqdg = Cvv * gamma / (n**4 * w0 * kappa)
+    theta = n * kappa**-1.5
+    dthetadn = .75 * theta / n
+    return q, dqdn, dqdg, theta, dthetadn
+
+def _rvv10nlc(rho, coords, vvrho, vvweight, vvcoords, nlc_pars):
+    '''rVV10 (R. Sabatini, T. Gorni, S. de Gironcoli, PRB 87, 041108 (2013))
+    in the convention of _vv10nlc. The rVV10 kernel
+
+    Phi = -3/2 / [(kappa kappa')^{3/2} (q R^2+1) (q' R^2+1) (q R^2+q' R^2+2)]
+
+    is the VV10 kernel -3/2 / [g g' (g+g')], g = w0 R^2 + kappa, with q for
+    w0, 1 for kappa and theta = n kappa^{-3/2} for the density.
+    '''
+    thresh = 1e-8
+    exc = numpy.zeros(rho[0].size)
+    vxc = numpy.zeros((2, rho[0].size))
+
+    #outer grid needs threshing
+    mask = rho[0] >= thresh
+    coords = numpy.asarray(coords[mask], order='C')
+    n = rho[0,mask]
+    gamma = numpy.einsum('xg,xg->g', rho[1:4,mask], rho[1:4,mask])
+    q, dqdn, dqdg, theta, dthetadn = _rvv10_q_theta(n, gamma, nlc_pars)
+
+    #inner grid needs threshing
+    vvmask = vvrho[0] >= thresh
+    vvcoords = numpy.asarray(vvcoords[vvmask], order='C')
+    vvgamma = numpy.einsum('xg,xg->g', vvrho[1:4,vvmask], vvrho[1:4,vvmask])
+    qp, _, _, thetap, _ = _rvv10_q_theta(vvrho[0,vvmask], vvgamma, nlc_pars)
+    thetapW = thetap * vvweight[vvmask]
+
+    # F = -3/2 sum_r' weight theta' / [h h' (h+h')] with h = q R^2 + 1, and
+    # W = 2/3 dF/dq
+    K = numpy.ones_like(q)
+    Kp = numpy.ones_like(qp)
+    F = numpy.empty_like(q)
+    U = numpy.empty_like(q)
+    W = numpy.empty_like(q)
+    libdft.VXC_vv10nlc(F.ctypes.data_as(ctypes.c_void_p),
+                       U.ctypes.data_as(ctypes.c_void_p),
+                       W.ctypes.data_as(ctypes.c_void_p),
+                       vvcoords.ctypes.data_as(ctypes.c_void_p),
+                       coords.ctypes.data_as(ctypes.c_void_p),
+                       qp.ctypes.data_as(ctypes.c_void_p),
+                       q.ctypes.data_as(ctypes.c_void_p),
+                       K.ctypes.data_as(ctypes.c_void_p),
+                       Kp.ctypes.data_as(ctypes.c_void_p),
+                       thetapW.ctypes.data_as(ctypes.c_void_p),
+                       ctypes.c_int(vvcoords.shape[0]),
+                       ctypes.c_int(coords.shape[0]))
+    Bvv = nlc_pars[0]
+    Beta = ((3. / (Bvv * Bvv))**(0.75)) / 32.
+    #exc is multiplied by Rho later
+    exc[mask] = Beta + .5 * theta * F / n
+    vxc[0,mask] = Beta + dthetadn * F + 1.5 * theta * W * dqdn
+    vxc[1,mask] = 1.5 * theta * W * dqdg
+    return exc, vxc
+
+def _nlc_kind(xc_code):
+    '''Nonlocal kernel ('RVV10', 'VDW-DF' or 'VDW-DF2') of the functionals
+    in pyscf.scf.dispersion._nlc_functionals, None for other functionals'''
+    if isinstance(xc_code, str):
+        named = dispersion._nlc_functionals.get(xc_code.lower())
+        if named is not None:
+            return named[1].upper()
+    return None
+
+def _nlc_kernel(ni, xc_code):
+    '''Nonlocal kernel ('VV10', 'RVV10', 'VDW-DF' or 'VDW-DF2') of xc_code and
+    the parameters ((b, C), fac) of each of its VV10 or rVV10 terms.
+    ni.nlc_pars overrides the (b, C) of rVV10.
+    '''
+    kernel = _nlc_kind(xc_code)
+    if kernel is None:
+        nlc_coefs = ni.nlc_coeff(xc_code)
+        # Libxc marks the functionals with the rVV10 kernel as VV10. XCFun has
+        # no list of them
+        fn_facs = ni.libxc.parse_xc(xc_code)[1]
+        rvv10_xc = getattr(ni.libxc, 'RVV10_XC', ())
+        n_rvv10 = sum(xid in rvv10_xc for xid, fac in fn_facs)
+        if n_rvv10 == 0:
+            kernel = 'VV10'
+        elif n_rvv10 == len(nlc_coefs):
+            kernel = 'RVV10'
+        else:
+            raise NotImplementedError(f'VV10 and rVV10 kernels in {xc_code}')
+    elif kernel == 'RVV10':
+        nlc_pars = dispersion._nlc_functionals[xc_code.lower()][2]
+        nlc_coefs = ((nlc_pars, 1),)
+    else:
+        nlc_coefs = ()
+    if kernel == 'RVV10' and ni.nlc_pars is not None:
+        nlc_coefs = tuple((ni.nlc_pars, fac) for _, fac in nlc_coefs)
+    return kernel, nlc_coefs
 
 def eval_mat(mol, ao, weight, rho, vxc,
              non0tab=None, xctype='LDA', spin=0, verbose=None):
@@ -1368,6 +1480,11 @@ def nr_nlc_vxc(ni, mol, grids, xc_code, dm, relativity=0, hermi=1,
                max_memory=2000, verbose=None):
     '''Calculate NLC functional and potential matrix on given grids
 
+    The kernel is VV10, or rVV10 for the functionals that are defined with it
+    (libxc.RVV10_XC and the rVV10 functionals of
+    pyscf.scf.dispersion._nlc_functionals, e.g. 'scan_rvv10' and
+    'wb97m-rv'). ni.nlc_pars = (b, C) overrides the parameters of rVV10.
+
     Args:
         ni : an instance of :class:`NumInt`
 
@@ -1409,10 +1526,19 @@ def nr_nlc_vxc(ni, mol, grids, xc_code, dm, relativity=0, hermi=1,
 
     exc = 0
     vxc = 0
-    nlc_coefs = ni.nlc_coeff(xc_code)
+    kernel, nlc_coefs = _nlc_kernel(ni, xc_code)
+    if kernel == 'VV10':
+        nlc_fn = _vv10nlc
+    elif kernel == 'RVV10':
+        nlc_fn = _rvv10nlc
+    else:
+        raise NotImplementedError(
+            f'{kernel} nonlocal correlation in ({xc_code}) is not currently '
+            'supported for molecular DFT. It is available for periodic '
+            'systems in pyscf.pbc.dft')
     for nlc_pars, fac in nlc_coefs:
-        e, v = _vv10nlc(rho, grids.coords, rho, grids.weights,
-                        grids.coords, nlc_pars)
+        e, v = nlc_fn(rho, grids.coords, rho, grids.weights,
+                      grids.coords, nlc_pars)
         exc += e * fac
         vxc += v * fac
     den = rho[0] * grids.weights
@@ -2744,6 +2870,8 @@ class LibXCMixin:
     libxc = libxc
 
     omega = None  # RSH parameter
+    # (b, C) to use instead of the rVV10 parameters of the functional
+    nlc_pars = None
 
 ####################
 # Overwrite following functions to use custom XC functional
@@ -2767,7 +2895,8 @@ class LibXCMixin:
         return False
 
     def is_nlc(self, xc_code):
-        return self.libxc.is_nlc(xc_code)
+        return (_nlc_kind(xc_code) is not None or
+                self.libxc.is_nlc(xc_code))
 
     @lib.with_doc(libxc.eval_xc.__doc__)
     def eval_xc(self, xc_code, rho, spin=0, relativity=0, deriv=1, omega=None,

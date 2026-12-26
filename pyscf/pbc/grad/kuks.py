@@ -37,6 +37,8 @@ def get_veff(ks_grad, dm=None, kpts=None):
     t0 = (logger.process_clock(), logger.perf_counter())
 
     ni = mf._numint
+    if mf.do_nlc():
+        raise NotImplementedError('Gradients for NLC functional')
     if ks_grad.grids is not None:
         grids = ks_grad.grids
     else:

@@ -509,6 +509,50 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(e, 0.04237199619089385, 8)
         self.assertAlmostEqual(lib.fp([v, v]), 0.02293399033256055, 8)
 
+    def test_rvv10nlc(self):
+        numpy.random.seed(10)
+        rho = numpy.random.random((4,20))
+        coords = (numpy.random.random((20,3))-.5)*3
+        vvrho = numpy.random.random((4,60))
+        vvweight = numpy.random.random(60)
+        vvcoords = (numpy.random.random((60,3))-.5)*3
+        nlc_pars = .8, .3
+        v = dft.numint._rvv10nlc(rho, coords, vvrho, vvweight, vvcoords, nlc_pars)
+        self.assertAlmostEqual(lib.fp(v[0]), 0.1592507652520887, 9)
+        self.assertAlmostEqual(lib.fp(v[1]), 0.20548557777623155, 9)
+
+        # exc from the rVV10 kernel
+        # -3/2 / [(kappa kappa')^{3/2} (q R^2+1) (q' R^2+1) (q R^2+q' R^2+2)]
+        def q_kappa(rho):
+            gamma = numpy.einsum('xg,xg->g', rho[1:], rho[1:])
+            kappa = .8 * 1.5 * numpy.pi * (rho[0] / (9 * numpy.pi))**(1./6)
+            w0 = (.3 * gamma**2 / rho[0]**4 + 4 * numpy.pi / 3 * rho[0])**.5
+            return (w0 / kappa)[:,None], kappa[:,None]
+        q, kappa = q_kappa(rho)
+        qp, kappap = q_kappa(vvrho)
+        R2 = ((coords[:,None] - vvcoords)**2).sum(axis=2)
+        phi = -1.5 / ((kappa * kappap.T)**1.5 * (q * R2 + 1) * (qp.T * R2 + 1) *
+                      (q * R2 + qp.T * R2 + 2))
+        exc = (3 / .8**2)**.75 / 32 + .5 * phi.dot(vvweight * vvrho[0])
+        self.assertAlmostEqual(abs(v[0] - exc).max(), 0, 12)
+
+    def test_nr_uks_vxc_rvv10(self):
+        method = dft.UKS(h2o)
+        dm = method.get_init_guess()
+        grids = dft.gen_grid.Grids(h2o)
+        grids.atom_grid = {'H': (20, 50), 'O': (20,50)}
+        ni = dft.numint.NumInt()
+        n, e, v = dft.numint.nr_nlc_vxc(ni, h2o, grids, 'wB97M-rV', dm[0]*2, hermi=0)
+        self.assertAlmostEqual(n, 9.987377839393485, 8)
+        self.assertAlmostEqual(e, 0.04034927944792309, 8)
+        self.assertAlmostEqual(lib.fp([v, v]), 0.021823504243002792, 8)
+
+        # Libxc marks the functionals with the rVV10 kernel as VV10
+        self.assertEqual(dft.numint._nlc_kernel(ni, 'scan_rvv10'),
+                         ('RVV10', (((15.7, 0.0093), 1),)))
+        self.assertEqual(dft.numint._nlc_kernel(ni, 'scan_vv10'),
+                         ('VV10', (((14.0, 0.0093), 1),)))
+
     def test_uks_gga_wv1(self):
         numpy.random.seed(1)
         rho0 = [numpy.random.random((4,5))]*2

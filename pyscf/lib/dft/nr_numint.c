@@ -571,6 +571,205 @@ void VXC_vv10nlc(double *Fvec, double *Uvec, double *Wvec,
         free(soa);
 }
 
+/*
+ * VV10 for periodic systems (pyscf.pbc.dft.vv10). The kernel
+ * -3/2 / [g g' (g+g')], g = W0 R^2 + K, is split into the long-range model
+ * -3/2 / [W0 W0' (W0+W0') (R^2+c2)^3] and the short-range remainder.
+ *
+ * Sums over the grid points of one cell which define c2 and its
+ * derivatives. With
+ *      P = RpW[j] / [W0[i] W0[j] (W0[i]+W0[j])]
+ *      S = 1/W0[i] + 1/(W0[i]+W0[j])
+ *      H = K[i]/W0[i] + K[j]/W0[j] + (K[i]+K[j])/(W0[i]+W0[j])
+ * M[i,:] = \sum_j P, P H, P S, P S H, -P dH/dW0[i]
+ */
+void VXC_vv10nlc_pbc_moments(double *M, double *W0, double *K, double *RpW,
+                             int ngrids)
+{
+#pragma omp parallel
+{
+        double Wt, P, S, A, At, H;
+        double M0, M1, M2, M3, M4;
+        int i, j;
+#pragma omp for schedule(static)
+        for (i = 0; i < ngrids; i++) {
+                A = K[i] / W0[i];
+                M0 = 0;
+                M1 = 0;
+                M2 = 0;
+                M3 = 0;
+                M4 = 0;
+                for (j = 0; j < ngrids; j++) {
+                        Wt = W0[i] + W0[j];
+                        At = (K[i] + K[j]) / Wt;
+                        P = RpW[j] / (W0[i] * W0[j] * Wt);
+                        S = 1./W0[i] + 1./Wt;
+                        H = A + K[j]/W0[j] + At;
+                        M0 += P;
+                        M1 += P * H;
+                        M2 += P * S;
+                        M3 += P * S * H;
+                        M4 += P * (A/W0[i] + At/Wt);
+                }
+                M[i*5+0] = M0;
+                M[i*5+1] = M1;
+                M[i*5+2] = M2;
+                M[i*5+3] = M3;
+                M[i*5+4] = M4;
+        }
+}
+}
+
+/*
+ * Fvec, Uvec, Wvec of VXC_vv10nlc for the kernel minus the model, and
+ *      Dvec[i] = \sum_j RpW[j] / [W0[i] W0[j] (W0[i]+W0[j]) (R^2+c2)^4]
+ * for R < rcut, with j in the cell and its images Ls. Images (sphere center,
+ * radius) and blocks of grid points (blk_loc; spheres blk_coords, blk_radius)
+ * out of range are skipped.
+ */
+void VXC_vv10nlc_pbc(double *Fvec, double *Uvec, double *Wvec, double *Dvec,
+                     double *coords, double *W0, double *K, double *RpW,
+                     int *blk_loc, double *blk_coords, double *blk_radius,
+                     double *center, double radius, double *Ls,
+                     double rcut, double c2, int nblks, int nimgs, int ngrids)
+{
+        double *X = coords;
+        double *Y = coords + ngrids;
+        double *Z = coords + ngrids * 2;
+        double rcut2 = rcut * rcut;
+#pragma omp parallel
+{
+        // Prefactors of the model for grid point i
+        // P[j] = RpW[j] / [W0[i] W0[j] (W0[i]+W0[j])]
+        // PS[j] = P[j] [1/W0[i] + 1/(W0[i]+W0[j])]
+        double *P = malloc(sizeof(double) * ngrids * 2);
+        double *PS = P + ngrids;
+        double RX, RY, RZ, DX, DY, DZ, rmax;
+        double F, U, W, D;
+        int i, j, m, b;
+#pragma omp for schedule(dynamic, 4)
+        for (i = 0; i < ngrids; i++) {
+                for (j = 0; j < ngrids; j++) {
+                        P[j] = RpW[j] / (W0[i] * W0[j] * (W0[i] + W0[j]));
+                        PS[j] = P[j] * (1./W0[i] + 1./(W0[i] + W0[j]));
+                }
+                F = 0;
+                U = 0;
+                W = 0;
+                D = 0;
+                for (m = 0; m < nimgs; m++) {
+                        // grid point i as seen from image m of the cell
+                        RX = X[i] - Ls[m*3+0];
+                        RY = Y[i] - Ls[m*3+1];
+                        RZ = Z[i] - Ls[m*3+2];
+                        DX = center[0] - RX;
+                        DY = center[1] - RY;
+                        DZ = center[2] - RZ;
+                        rmax = rcut + radius;
+                        if (DX*DX + DY*DY + DZ*DZ >= rmax*rmax) {
+                                continue;
+                        }
+                        for (b = 0; b < nblks; b++) {
+                                DX = blk_coords[b*3+0] - RX;
+                                DY = blk_coords[b*3+1] - RY;
+                                DZ = blk_coords[b*3+2] - RZ;
+                                rmax = rcut + blk_radius[b];
+                                if (DX*DX + DY*DY + DZ*DZ >= rmax*rmax) {
+                                        continue;
+                                }
+#pragma omp simd reduction(+:F,U,W,D)
+                                for (j = blk_loc[b]; j < blk_loc[b+1]; j++) {
+                                        double dx = X[j] - RX;
+                                        double dy = Y[j] - RY;
+                                        double dz = Z[j] - RZ;
+                                        double R2 = dx*dx + dy*dy + dz*dz;
+                                        // 1 for R < rcut, 0 otherwise
+                                        double in = (R2 < rcut2) ? 1. : 0.;
+                                        double g = R2*W0[i] + K[i];
+                                        double gp = R2*W0[j] + K[j];
+                                        double gt = g + gp;
+                                        double ggg = in / (g*gp*gt);
+                                        double T = RpW[j] * ggg;
+                                        // T (1/g + 1/gt)
+                                        double Tg = T * gp * (g+gt) * ggg;
+                                        double R2c = 1. / (R2 + c2);
+                                        double T3 = in * R2c * R2c * R2c;
+                                        F += T - P[j] * T3;
+                                        U += Tg;
+                                        W += Tg * R2 - PS[j] * T3;
+                                        D += P[j] * T3 * R2c;
+                                }
+                        }
+                }
+                Fvec[i] = F * -1.5;
+                Uvec[i] = U;
+                Wvec[i] = W;
+                Dvec[i] = D;
+        }
+        free(P);
+}
+}
+
+/*
+ * nu(y) = y^2 / (2 h(y/d)) with h(x) = 1 - exp(-4 pi x^2 / 9), the
+ * function in the vdW-DF kernel. nu = y^2/2 for d = 0.
+ */
+static double vdw_df_nu(double y, double d)
+{
+        double x;
+        if (d <= 0) {
+                return y * y * .5;
+        }
+        x = y / d;
+        return y * y * .5 / -expm1(-4. * M_PI / 9. * x * x);
+}
+
+/*
+ * vdW-DF kernel of Dion et al., PRL 92, 246401 (2004), Eq. (14)
+ *
+ *   phi(d1,d2) = 2/pi^2 \int da \int db a^2 b^2 W(a,b) T(nu(a), nu(b), nu'(a), nu'(b))
+ *   T(w,x,y,z) = 1/2 [1/(w+x) + 1/(y+z)] [1/((w+y)(x+z)) + 1/((w+z)(y+x))]
+ *
+ * with nu(a) = vdw_df_nu(a, d1) and nu'(a) = vdw_df_nu(a, d2). a[i] are the
+ * quadrature points of both integrals and
+ * wW[i,j] = 2/pi^2 w_i w_j a_i^2 a_j^2 W(a_i,a_j), w_i the quadrature weights.
+ */
+void VDW_DF_kernel(double *phi, double *d1, double *d2, int npts,
+                   double *a, double *wW, int na)
+{
+#pragma omp parallel
+{
+        double *nu1 = malloc(sizeof(double) * na * 2);
+        double *nu2 = nu1 + na;
+        double w, x, y, z, T, s;
+        int ip, i, j;
+#pragma omp for schedule(dynamic, 4)
+        for (ip = 0; ip < npts; ip++) {
+                for (i = 0; i < na; i++) {
+                        nu1[i] = vdw_df_nu(a[i], d1[ip]);
+                        nu2[i] = vdw_df_nu(a[i], d2[ip]);
+                }
+                // The integrand is symmetric in a <-> b. Each pair j < i is
+                // counted once with twice its weight, which cancels the 1/2 in T.
+                s = 0;
+                for (i = 0; i < na; i++) {
+                        w = nu1[i];
+                        y = nu2[i];
+                        for (j = 0; j < i; j++) {
+                                x = nu1[j];
+                                z = nu2[j];
+                                T = (1./(w+x) + 1./(y+z)) * (1./((w+y)*(x+z)) + 1./((w+z)*(y+x)));
+                                s += wW[i*na+j] * T;
+                        }
+                        T = (1./(w+w) + 1./(y+y)) * (2./((w+y)*(w+y)));
+                        s += .5 * wW[i*na+i] * T;
+                }
+                phi[ip] = s;
+        }
+        free(nu1);
+}
+}
+
 void VXC_vv10nlc_grad(double *Fvec, double *vvcoords, double *coords,
                       double *W0p, double *W0, double *K, double *Kp, double *RpW,
                       int vvngrids, int ngrids)

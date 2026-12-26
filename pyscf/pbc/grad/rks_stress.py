@@ -422,6 +422,8 @@ def kernel(mf_grad):
     ni = mf._numint
     if ni.is_hybrid_xc(mf.xc):
         raise NotImplementedError('Stress tensor for hybrid DFT')
+    if mf.do_nlc():
+        raise NotImplementedError('Stress tensor for NLC functional')
     if hasattr(mf, 'U_idx'):
         raise NotImplementedError('Stress tensor for DFT+U')
 

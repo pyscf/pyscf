@@ -183,6 +183,24 @@ class KnownValues(unittest.TestCase):
         e2 = mf_scanner(mol1.set_geom_('O  0. 0. -.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))
         self.assertAlmostEqual(g[0,2], (e1-e2)/2e-4*lib.param.BOHR, 5)
 
+    def test_finite_diff_uks_grad_rvv10(self):
+        mf = mol.UKS()
+        mf.set(xc='rVV10', conv_tol=1e-12, nlc='rVV10')
+        mf.nlcgrids.level = 1
+        mf.kernel()
+        g = mf.nuc_grad_method().kernel()
+        self.assertAlmostEqual(lib.fp(g), -0.11365562657182582, 5)
+
+        mf.nlcgrids.level = 0
+        mf.kernel()
+        g = mf.Gradients().set(grid_response=True).kernel()
+
+        mol1 = mol.copy()
+        mf_scanner = mf.as_scanner()
+        e1 = mf_scanner(mol1.set_geom_('O  0. 0. 0.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))
+        e2 = mf_scanner(mol1.set_geom_('O  0. 0. -.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))
+        self.assertAlmostEqual(g[0,2], (e1-e2)/2e-4*lib.param.BOHR, 5)
+
     def test_finite_diff_uks_grad_mgga(self):
         mf = mol.UKS().run(xc='m06l', conv_tol=1e-12)
         g = mf.nuc_grad_method().set(grid_response=True).kernel()

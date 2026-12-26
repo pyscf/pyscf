@@ -87,6 +87,36 @@ _white_list = {
     'wb97x-d4': ('wb97x_v', False, 'd4:wb97x'),
 }
 
+# Nonlocal-correlation functionals that Libxc does not define: the semilocal
+# part, the nonlocal kernel and, for rVV10, its (b, C). VV10 functionals
+# (wb97x-v, ...) are not listed because Libxc defines them completely. The
+# vdW-DF kernels are only implemented for periodic systems (pyscf.pbc.dft).
+_nlc_functionals = {
+    # Sabatini et al., PRB 87, 041108 (2013)
+    'rvv10': ('gga_x_rpw86,gga_c_pbe', 'rvv10', (6.3, 0.0093)),
+    # Mardirossian et al., JPCL 8, 35 (2017): the -V functionals with rVV10
+    'wb97x-rv': ('wb97x_v', 'rvv10', (6.2, 0.01)),
+    'wb97m-rv': ('wb97m_v', 'rvv10', (6.2, 0.01)),
+    'b97m-rv': ('b97m_v', 'rvv10', (6.0, 0.01)),
+    # Dion et al., PRL 92, 246401 (2004)
+    'vdw-df': ('gga_x_pbe_r,lda_c_pw', 'vdw-df', None),
+    'vdw-df1': ('gga_x_pbe_r,lda_c_pw', 'vdw-df', None),
+    # Lee et al., PRB 82, 081101 (2010)
+    'vdw-df2': ('gga_x_rpw86,lda_c_pw', 'vdw-df2', None),
+    # Berland and Hyldgaard, PRB 89, 035412 (2014)
+    'vdw-df-cx': ('gga_x_lv_rpw86,lda_c_pw', 'vdw-df', None),
+    # Klimes et al., J. Phys.: Condens. Matter 22, 022201 (2010)
+    'optb88-vdw': ('gga_x_optb88_vdw,lda_c_pw', 'vdw-df', None),
+    # Wellendorff et al., PRB 85, 235149 (2012). gga_xc_beefvdw of Libxc is
+    # the semilocal part of BEEF-vdW.
+    'beef-vdw': ('gga_xc_beefvdw', 'vdw-df2', None),
+}
+_nlc_functionals.update([(key.replace('-', '_'), _nlc_functionals[key])
+                         for key in _nlc_functionals if '-' in key])
+# parse_dft returns (xc, nlc, disp)
+_white_list.update([(key, (xc, kernel, None))
+                    for key, (xc, kernel, nlc_pars) in _nlc_functionals.items()])
+
 # These xc functionals are not supported yet
 _black_list = {
     'wb97x-d', 'wb97x_d',

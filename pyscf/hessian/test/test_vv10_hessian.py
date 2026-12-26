@@ -47,14 +47,15 @@ def tearDownModule():
     mol.stdout.close()
     del mol
 
-def make_mf(mol, nlcgrid = (75,302), vv10_only = False, density_fitting = False):
+def make_mf(mol, nlcgrid = (75,302), vv10_only = False, density_fitting = False,
+            nlc = "vv10"):
     # Note: (75, 302) nlc grid is required to reduce error in de2 below 1e-5
     if not vv10_only:
         mf = rks.RKS(mol, xc = "wb97x-v")
         mf.grids.level = 5
     else:
         mf = rks.RKS(mol, xc = "0*PBE,0*PBE")
-        mf.nlc = "vv10"
+        mf.nlc = nlc
         mf.grids.atom_grid = (3,6)
     mf.conv_tol = 1e-13
     mf.direct_scf_tol = 1e-16
@@ -662,11 +663,11 @@ class KnownValues(unittest.TestCase):
 
         assert np.linalg.norm(test_dF - reference_dF) < 5e-8
 
-    def make_nlc_reference(self):
+    def make_nlc_reference(self, xc='wb97x-v', nlcgrid=(10, 14)):
         mol = gto.M(atom='H 0 0 0; H 0 0 1.4', unit='Bohr', basis='6-31g', verbose=0)
-        mf = dft.RKS(mol, xc='wb97x-v')
+        mf = dft.RKS(mol, xc=xc)
         mf.grids.level = 0
-        mf.nlcgrids.atom_grid = (10, 14)
+        mf.nlcgrids.atom_grid = nlcgrid
         mf.conv_tol = 1e-12
         return mf.run()
 
@@ -694,6 +695,58 @@ class KnownValues(unittest.TestCase):
             energies.append(mf._numint.nr_nlc_vxc(mol, grids, mf.xc, dm)[1])
         reference = (energies[0]-2*energies[1]+energies[2])/eps**2
         self.assertAlmostEqual(actual[1, 1, 2, 2], reference, delta=2e-7)
+
+    def test_rvv10_fock_derivative_with_grid_response(self):
+        mf = self.make_nlc_reference('wb97x-rv')
+        hess = mf.Hessian()
+        actual = _get_vnlc_deriv1(hess, mf.mo_coeff, mf.mo_occ, 2000)
+        reference = _get_vnlc_deriv1_numerical(hess, mf.mo_coeff, mf.mo_occ, 2000)
+        np.testing.assert_allclose(actual, reference, atol=2e-7)
+
+    def test_rvv10_energy_second_derivative(self):
+        # The analytical derivative has no grid response: (30, 110) nlc grid
+        # reduces the error in de2 below 1e-5
+        mf = self.make_nlc_reference('wb97x-rv', nlcgrid=(30, 110))
+        hess = mf.Hessian()
+        reference_de2 = _get_enlc_deriv2_numerical(hess, mf.mo_coeff, mf.mo_occ, 2000)
+        test_de2 = _get_enlc_deriv2(hess, mf.mo_coeff, mf.mo_occ, 2000)
+        assert np.linalg.norm(test_de2 - reference_de2) < 1e-5
+
+    def test_rvv10_numerical_energy_curvature(self):
+        mf = self.make_nlc_reference('wb97x-rv')
+        hess = mf.Hessian()
+        dm = mf.make_rdm1()
+        actual = _get_enlc_deriv2_numerical(hess, mf.mo_coeff, mf.mo_occ, 2000)
+        eps = 1e-3
+        energies = []
+        for sign in (1, 0, -1):
+            coords = mf.mol.atom_coords()
+            coords[1, 2] += sign*eps
+            mol = mf.mol.set_geom_(coords, unit='Bohr', inplace=False)
+            grids = dft.gen_grid.Grids(mol)
+            grids.atom_grid = (10, 14)
+            grids.build()
+            energies.append(mf._numint.nr_nlc_vxc(mol, grids, mf.xc, dm)[1])
+        reference = (energies[0]-2*energies[1]+energies[2])/eps**2
+        self.assertAlmostEqual(actual[1, 1, 2, 2], reference, delta=2e-7)
+
+    def test_rvv10_only_hessian_finite_diff(self):
+        h2 = gto.M(atom='H 0 0 0; H 0 0 1.4', unit='Bohr', basis='6-31g', verbose=0)
+        mf = make_mf(h2, nlcgrid=(50, 194), vv10_only=True, nlc='rvv10')
+        test_hessian = analytical_d2enlc(mf)
+
+        dx = 1e-3
+        gradients = []
+        for sign in (1, -1):
+            coords = h2.atom_coords()
+            coords[1, 2] += sign*dx
+            mf.reset(h2.set_geom_(coords, unit='Bohr', inplace=False))
+            mf.kernel()
+            grad_obj = mf.Gradients()
+            grad_obj.grid_response = True
+            gradients.append(grad_obj.kernel())
+        reference_hessian = (gradients[0] - gradients[1]) / (2 * dx)
+        assert abs(test_hessian[1, :, 2, :] - reference_hessian).max() < 1e-5
 
 if __name__ == "__main__":
     print("Full Tests for RKS Hessian with VV10")

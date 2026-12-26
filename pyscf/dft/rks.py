@@ -406,6 +406,7 @@ class KohnShamDFT:
 
         if self.nlc == False (or 0), nlc is disabled regardless the value of self.xc
         if self.nlc == 'vv10', do nlc (vv10) regardless the value of self.xc
+        if self.nlc == 'rvv10', do nlc (rvv10) regardless the value of self.xc
         if self.nlc == '', determined by self.xc, certain xc allows the nlc part
         '''
         xc, nlc, _ = parse_dft(self.xc)
@@ -420,8 +421,8 @@ class KohnShamDFT:
         if self.nlc == 0:
             return False
 
-        xc_has_nlc = self._numint.is_nlc(xc)
-        return self.nlc == 'vv10' or self.nlc == 'VV10' or xc_has_nlc
+        ni = self._numint
+        return (isinstance(self.nlc, str) and ni.is_nlc(self.nlc)) or ni.is_nlc(self.xc)
 
     def to_rhf(self):
         '''Convert the input mean-field object to a RHF/ROHF object.
