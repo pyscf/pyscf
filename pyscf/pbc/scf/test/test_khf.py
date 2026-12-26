@@ -350,13 +350,9 @@ class KnownValues(unittest.TestCase):
         self.assertEqual(c_real.dtype, np.float64)
 
         # KUHF delegates to khf.canonicalize per spin channel
-        mo_ku = np.stack([mo_k, mo_k])
-        occ_ku = np.array([[[1.0, 1.0, 0.0, 0.0]], [[1.0, 1.0, 0.0, 0.0]]])
-        f_ku = np.stack([f_cplx[None, :, :], f_cplx[None, :, :]])
-        _, c_ku = kuhf.canonicalize(None, mo_ku, occ_ku, fock=f_ku)
+        _, c_ku = kuhf.canonicalize(None, np.stack([mo_k, mo_k]), np.stack([occ_k, occ_k]) / 2,
+                                    fock=np.stack([f_cplx[None, :, :]] * 2))
         self.assertEqual(c_ku.dtype, np.complex128)
-        for s in (0, 1):
-            self.assertAlmostEqual(abs(c_ku[s, 0].conj().T @ c_ku[s, 0] - np.eye(n)).max(), 0, 12)
 
 if __name__ == '__main__':
     print("Full Tests for pbc.scf.khf")

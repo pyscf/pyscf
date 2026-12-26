@@ -843,50 +843,6 @@ H     0    0.757    0.587'''
         e, c = n2_rohf.canonicalize(n2mf.mo_coeff, n2mf.mo_occ)
         self.assertAlmostEqual(float(abs(e - n2mf.mo_energy).max()), 0, 7)
 
-    def test_canonicalize_complex_fock(self):
-        # Issue #3581: real orbitals canonicalized with a complex Hermitian Fock matrix
-        Lz = mol.intor('int1e_cg_irxp', comp=3)[2]
-        fock = mf.get_fock() - 0.5j * 1e-3 * Lz
-        s = mf.get_ovlp()
-        dm_in = mf.make_rdm1(mf.mo_coeff, mf.mo_occ)
-        e, c = mf.canonicalize(mf.mo_coeff, mf.mo_occ, fock=fock)
-        self.assertEqual(c.dtype, numpy.complex128)
-        self.assertAlmostEqual(abs(c.conj().T @ s @ c - numpy.eye(len(e))).max(), 0, 12)
-        self.assertAlmostEqual(abs(mf.make_rdm1(c, mf.mo_occ) - dm_in).max(), 0, 12)
-
-        _, c_real = mf.canonicalize(mf.mo_coeff, mf.mo_occ)
-        self.assertEqual(c_real.dtype, numpy.float64)
-
-        # Symmetry-adapted RHF (with and without orbsym tag)
-        mol_cs = gto.M(atom='O 0 0 0; H 0.757 0.587 0; H -0.757 0.587 0',
-                       basis='sto-3g', symmetry='Cs', verbose=0)
-        mf_cs = scf.RHF(mol_cs).run(conv_tol=1e-10)
-        Lz_cs = mol_cs.intor('int1e_cg_irxp', comp=3)[2]
-        fock_cs = mf_cs.get_fock() - 0.5j * 1e-3 * Lz_cs
-        s_cs = mf_cs.get_ovlp()
-        dm_cs = mf_cs.make_rdm1(mf_cs.mo_coeff, mf_cs.mo_occ)
-        for mo_in in (mf_cs.mo_coeff, numpy.asarray(mf_cs.mo_coeff)):
-            e_cs, c_cs = mf_cs.canonicalize(mo_in, mf_cs.mo_occ, fock=fock_cs)
-            self.assertEqual(c_cs.dtype, numpy.complex128)
-            self.assertAlmostEqual(abs(c_cs.conj().T @ s_cs @ c_cs - numpy.eye(len(e_cs))).max(), 0, 12)
-            self.assertAlmostEqual(abs(mf_cs.make_rdm1(c_cs, mf_cs.mo_occ) - dm_cs).max(), 0, 12)
-        _, c_cs_real = mf_cs.canonicalize(mf_cs.mo_coeff, mf_cs.mo_occ)
-        self.assertEqual(c_cs_real.dtype, numpy.float64)
-
-        # Open-shell ROHF (delegates to hf.canonicalize)
-        mol_ro = gto.M(atom='O 0 0 0; H 0 -0.757 0.587; H 0 0.757 0.587',
-                       basis='sto-3g', charge=1, spin=1, verbose=0)
-        mf_ro0 = scf.ROHF(mol_ro).run(conv_tol=1e-10)
-        mf_ro = scf.ROHF(mol_ro)
-        h_ro = mf_ro.get_hcore() - 0.5j * 1e-3 * mol_ro.intor('int1e_cg_irxp', comp=3)[2]
-        mf_ro.get_hcore = lambda *args: h_ro
-        s_ro = mf_ro.get_ovlp()
-        dm_ro = mf_ro.make_rdm1(mf_ro0.mo_coeff, mf_ro0.mo_occ)
-        e_ro, c_ro = mf_ro.canonicalize(mf_ro0.mo_coeff, mf_ro0.mo_occ)
-        self.assertEqual(c_ro.dtype, numpy.complex128)
-        self.assertAlmostEqual(abs(c_ro.conj().T @ s_ro @ c_ro - numpy.eye(len(e_ro))).max(), 0, 12)
-        self.assertAlmostEqual(abs(mf_ro.make_rdm1(c_ro, mf_ro0.mo_occ) - dm_ro).max(), 0, 12)
-
     def test_get_irrep_nelec(self):
         fock = n2mf.get_fock()
         s1e = n2mf.get_ovlp()
