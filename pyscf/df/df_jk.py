@@ -227,7 +227,7 @@ class _DFHF:
                 'Solvent must be applied after density fitting method, e.g.\n'
                 'mf = mol.RKS().density_fit().PCM()'
             )
-        if isinstance(self, (scf.uhf.UHF, scf.rohf.ROHF)):
+        if isinstance(self, scf.uhf.UHF):
             if isinstance(self, scf.hf.KohnShamDFT):
                 return uks.Hessian(self)
             else:
