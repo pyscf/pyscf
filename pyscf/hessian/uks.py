@@ -218,12 +218,13 @@ def _get_vxc_diag(hessobj, mo_coeff, mo_occ, max_memory):
     shls_slice = (0, mol.nbas)
     ao_loc = mol.ao_loc_nr()
 
+    blksize = rks_hess._small_blksize(grids, nao, 20, max_memory, 4096)
     vmata = numpy.zeros((6,nao,nao))
     vmatb = numpy.zeros((6,nao,nao))
     if xctype == 'LDA':
         ao_deriv = 2
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory, blksize=blksize):
             rhoa = ni.eval_rho2(mol, ao[0], mo_coeff[0], mo_occ[0], mask, xctype)
             rhob = ni.eval_rho2(mol, ao[0], mo_coeff[1], mo_occ[1], mask, xctype)
             vxc = ni.eval_xc_eff(mf.xc, (rhoa, rhob), 1, xctype=xctype)[1]
@@ -244,7 +245,7 @@ def _get_vxc_diag(hessobj, mo_coeff, mo_occ, max_memory):
 
         ao_deriv = 3
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory, blksize=blksize):
             rhoa = ni.eval_rho2(mol, ao[:4], mo_coeff[0], mo_occ[0], mask, xctype)
             rhob = ni.eval_rho2(mol, ao[:4], mo_coeff[1], mo_occ[1], mask, xctype)
             vxc = ni.eval_xc_eff(mf.xc, (rhoa, rhob), 1, xctype=xctype)[1]
@@ -277,7 +278,7 @@ def _get_vxc_diag(hessobj, mo_coeff, mo_occ, max_memory):
 
         ao_deriv = 3
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory, blksize=blksize):
             rhoa = ni.eval_rho2(mol, ao[:10], mo_coeff[0], mo_occ[0], mask, xctype)
             rhob = ni.eval_rho2(mol, ao[:10], mo_coeff[1], mo_occ[1], mask, xctype)
             vxc = ni.eval_xc_eff(mf.xc, (rhoa, rhob), 1, xctype=xctype)[1]
@@ -598,51 +599,51 @@ def _get_vxc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
     ni = mf._numint
     xctype = ni._xc_type(mf.xc)
     aoslices = mol.aoslice_by_atom()
-    shls_slice = (0, mol.nbas)
     ao_loc = mol.ao_loc_nr()
     dm0a, dm0b = mf.make_rdm1(mo_coeff, mo_occ)
 
+    blksize = rks_hess._small_blksize(grids, nao, 10, max_memory, 2048)
+    cutoff = getattr(ni, 'fxc_ao_cutoff', 1e-10)
     vmata = numpy.zeros((mol.natm,3,nao,nao))
     vmatb = numpy.zeros((mol.natm,3,nao,nao))
-    max_memory = max(2000, max_memory-(vmata.size+vmatb.size)*8/1e6)
+    vipa = numpy.zeros((3,nao,nao))
+    vipb = numpy.zeros((3,nao,nao))
     if xctype == 'LDA':
         ao_deriv = 1
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory, blksize=blksize):
             rhoa = ni.eval_rho2(mol, ao[0], mo_coeff[0], mo_occ[0], mask, xctype)
             rhob = ni.eval_rho2(mol, ao[0], mo_coeff[1], mo_occ[1], mask, xctype)
             vxc, fxc = ni.eval_xc_eff(mf.xc, (rhoa, rhob), 2, xctype=xctype)[1:3]
             wv = weight * vxc[:,0]
-            ao_dm0a = numint._dot_ao_dm(mol, ao[0], dm0a, mask, shls_slice, ao_loc)
-            ao_dm0b = numint._dot_ao_dm(mol, ao[0], dm0b, mask, shls_slice, ao_loc)
-            aow1a = numpy.einsum('xpi,p->xpi', ao[1:], wv[0])
-            aow1b = numpy.einsum('xpi,p->xpi', ao[1:], wv[1])
+            aow = numint._scale_ao(ao[0], wv[0])
+            rks_grad._d1_dot_(vipa, mol, ao[1:4], aow, mask, ao_loc, True)
+            aow = numint._scale_ao(ao[0], wv[1])
+            rks_grad._d1_dot_(vipb, mol, ao[1:4], aow, mask, ao_loc, True)
+
+            idx, ao, ao_ranges = rks_hess._select_active_ao(ao, aoslices, cutoff)
+            ao_dm0a = lib.dot(dm0a[idx[:,None],idx], ao[0].T).T
+            ao_dm0b = lib.dot(dm0b[idx[:,None],idx], ao[0].T).T
             wf = weight * fxc[:,0,:,0]
             for ia in range(mol.natm):
-                p0, p1 = aoslices[ia][2:]
+                p0, p1 = ao_ranges[ia][2:]
+                if p0 == p1:
+                    continue
 # First order density = rho1 * 2.  *2 is not applied because + c.c. in the end
                 rho1a = numpy.einsum('xpi,pi->xp', ao[1:,:,p0:p1], ao_dm0a[:,p0:p1])
                 rho1b = numpy.einsum('xpi,pi->xp', ao[1:,:,p0:p1], ao_dm0b[:,p0:p1])
                 wv  = wf[0,:,None] * rho1a
                 wv += wf[1,:,None] * rho1b
-                aow = numpy.einsum('pi,xp->xpi', ao[0], wv[0])
-                aow[:,:,p0:p1] += aow1a[:,:,p0:p1]
-                rks_grad._d1_dot_(vmata[ia], mol, aow, ao[0], mask, ao_loc, True)
-                aow = numpy.einsum('pi,xp->xpi', ao[0], wv[1])
-                aow[:,:,p0:p1] += aow1b[:,:,p0:p1]
-                rks_grad._d1_dot_(vmatb[ia], mol, aow, ao[0], mask, ao_loc, True)
-            ao_dm0a = ao_dm0b = aow = aow1a = aow1b = None
-
-        for ia in range(mol.natm):
-            vmata[ia] = -vmata[ia] - vmata[ia].transpose(0,2,1)
-            vmatb[ia] = -vmatb[ia] - vmatb[ia].transpose(0,2,1)
+                aow = [numint._scale_ao(ao[0], wv[0,i]) for i in range(3)]
+                rks_hess._d1_dot_active_(vmata[ia], aow, ao[0], idx)
+                aow = [numint._scale_ao(ao[0], wv[1,i]) for i in range(3)]
+                rks_hess._d1_dot_active_(vmatb[ia], aow, ao[0], idx)
+            ao_dm0a = ao_dm0b = aow = None
 
     elif xctype == 'GGA':
         ao_deriv = 2
-        vipa = numpy.zeros((3,nao,nao))
-        vipb = numpy.zeros((3,nao,nao))
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory, blksize=blksize):
             rhoa = ni.eval_rho2(mol, ao[:4], mo_coeff[0], mo_occ[0], mask, xctype)
             rhob = ni.eval_rho2(mol, ao[:4], mo_coeff[1], mo_occ[1], mask, xctype)
             vxc, fxc = ni.eval_xc_eff(mf.xc, (rhoa, rhob), 2, xctype=xctype)[1:3]
@@ -651,37 +652,34 @@ def _get_vxc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
             rks_grad._gga_grad_sum_(vipa, mol, ao, wv[0], mask, ao_loc)
             rks_grad._gga_grad_sum_(vipb, mol, ao, wv[1], mask, ao_loc)
 
-            ao_dm0a = [numint._dot_ao_dm(mol, ao[i], dm0a, mask, shls_slice, ao_loc) for i in range(4)]
-            ao_dm0b = [numint._dot_ao_dm(mol, ao[i], dm0b, mask, shls_slice, ao_loc) for i in range(4)]
+            idx, ao, ao_ranges = rks_hess._select_active_ao(ao, aoslices, cutoff)
+            dma = dm0a[idx[:,None],idx]
+            dmb = dm0b[idx[:,None],idx]
+            ao_dm0a = [lib.dot(dma, ao[i].T).T for i in range(4)]
+            ao_dm0b = [lib.dot(dmb, ao[i].T).T for i in range(4)]
             wf = weight * fxc
             for ia in range(mol.natm):
-                dR_rho1a = rks_hess._make_dR_rho1(ao, ao_dm0a, ia, aoslices, xctype)
-                dR_rho1b = rks_hess._make_dR_rho1(ao, ao_dm0b, ia, aoslices, xctype)
+                p0, p1 = ao_ranges[ia][2:]
+                if p0 == p1:
+                    continue
+                dR_rho1a = rks_hess._make_dR_rho1(ao, ao_dm0a, ia, ao_ranges, xctype)
+                dR_rho1b = rks_hess._make_dR_rho1(ao, ao_dm0b, ia, ao_ranges, xctype)
                 wv  = numpy.einsum('xbyg,sxg->bsyg', wf[0], dR_rho1a)
                 wv += numpy.einsum('xbyg,sxg->bsyg', wf[1], dR_rho1b)
                 wv[:,:,0] *= .5
                 wva, wvb = wv
 
                 aow = [numint._scale_ao(ao[:4], wva[i,:4]) for i in range(3)]
-                rks_grad._d1_dot_(vmata[ia], mol, aow, ao[0], mask, ao_loc, True)
+                rks_hess._d1_dot_active_(vmata[ia], aow, ao[0], idx)
                 aow = [numint._scale_ao(ao[:4], wvb[i,:4]) for i in range(3)]
-                rks_grad._d1_dot_(vmatb[ia], mol, aow, ao[0], mask, ao_loc, True)
+                rks_hess._d1_dot_active_(vmatb[ia], aow, ao[0], idx)
             ao_dm0a = ao_dm0b = aow = None
-
-        for ia in range(mol.natm):
-            p0, p1 = aoslices[ia][2:]
-            vmata[ia,:,p0:p1] += vipa[:,p0:p1]
-            vmatb[ia,:,p0:p1] += vipb[:,p0:p1]
-            vmata[ia] = -vmata[ia] - vmata[ia].transpose(0,2,1)
-            vmatb[ia] = -vmatb[ia] - vmatb[ia].transpose(0,2,1)
 
     elif xctype == 'MGGA':
         rks_hess._check_mgga_grids(grids)
         ao_deriv = 2
-        vipa = numpy.zeros((3,nao,nao))
-        vipb = numpy.zeros((3,nao,nao))
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory, blksize=blksize):
             rhoa = ni.eval_rho2(mol, ao[:10], mo_coeff[0], mo_occ[0], mask, xctype)
             rhob = ni.eval_rho2(mol, ao[:10], mo_coeff[1], mo_occ[1], mask, xctype)
             vxc, fxc = ni.eval_xc_eff(mf.xc, (rhoa, rhob), 2, xctype=xctype)[1:3]
@@ -694,12 +692,18 @@ def _get_vxc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
             rks_grad._tau_grad_dot_(vipa, mol, ao, wv[0,4], mask, ao_loc, True)
             rks_grad._tau_grad_dot_(vipb, mol, ao, wv[1,4], mask, ao_loc, True)
 
-            ao_dm0a = [numint._dot_ao_dm(mol, ao[i], dm0a, mask, shls_slice, ao_loc) for i in range(4)]
-            ao_dm0b = [numint._dot_ao_dm(mol, ao[i], dm0b, mask, shls_slice, ao_loc) for i in range(4)]
+            idx, ao, ao_ranges = rks_hess._select_active_ao(ao, aoslices, cutoff)
+            dma = dm0a[idx[:,None],idx]
+            dmb = dm0b[idx[:,None],idx]
+            ao_dm0a = [lib.dot(dma, ao[i].T).T for i in range(4)]
+            ao_dm0b = [lib.dot(dmb, ao[i].T).T for i in range(4)]
             wf = weight * fxc
             for ia in range(mol.natm):
-                dR_rho1a = rks_hess._make_dR_rho1(ao, ao_dm0a, ia, aoslices, xctype)
-                dR_rho1b = rks_hess._make_dR_rho1(ao, ao_dm0b, ia, aoslices, xctype)
+                p0, p1 = ao_ranges[ia][2:]
+                if p0 == p1:
+                    continue
+                dR_rho1a = rks_hess._make_dR_rho1(ao, ao_dm0a, ia, ao_ranges, xctype)
+                dR_rho1b = rks_hess._make_dR_rho1(ao, ao_dm0b, ia, ao_ranges, xctype)
                 wv  = numpy.einsum('xbyg,sxg->bsyg', wf[0], dR_rho1a)
                 wv += numpy.einsum('xbyg,sxg->bsyg', wf[1], dR_rho1b)
                 wv[:,:,0] *= .5
@@ -707,22 +711,22 @@ def _get_vxc_deriv1(hessobj, mo_coeff, mo_occ, max_memory):
                 wva, wvb = wv
 
                 aow = [numint._scale_ao(ao[:4], wva[i,:4]) for i in range(3)]
-                rks_grad._d1_dot_(vmata[ia], mol, aow, ao[0], mask, ao_loc, True)
+                rks_hess._d1_dot_active_(vmata[ia], aow, ao[0], idx)
                 aow = [numint._scale_ao(ao[:4], wvb[i,:4]) for i in range(3)]
-                rks_grad._d1_dot_(vmatb[ia], mol, aow, ao[0], mask, ao_loc, True)
+                rks_hess._d1_dot_active_(vmatb[ia], aow, ao[0], idx)
 
                 for j in range(1, 4):
                     aow = [numint._scale_ao(ao[j], wva[i,4]) for i in range(3)]
-                    rks_grad._d1_dot_(vmata[ia], mol, aow, ao[j], mask, ao_loc, True)
+                    rks_hess._d1_dot_active_(vmata[ia], aow, ao[j], idx)
                     aow = [numint._scale_ao(ao[j], wvb[i,4]) for i in range(3)]
-                    rks_grad._d1_dot_(vmatb[ia], mol, aow, ao[j], mask, ao_loc, True)
+                    rks_hess._d1_dot_active_(vmatb[ia], aow, ao[j], idx)
 
-        for ia in range(mol.natm):
-            p0, p1 = aoslices[ia][2:]
-            vmata[ia,:,p0:p1] += vipa[:,p0:p1]
-            vmatb[ia,:,p0:p1] += vipb[:,p0:p1]
-            vmata[ia] = -vmata[ia] - vmata[ia].transpose(0,2,1)
-            vmatb[ia] = -vmatb[ia] - vmatb[ia].transpose(0,2,1)
+    for ia in range(mol.natm):
+        p0, p1 = aoslices[ia][2:]
+        vmata[ia,:,p0:p1] += vipa[:,p0:p1]
+        vmatb[ia,:,p0:p1] += vipb[:,p0:p1]
+        vmata[ia] = -vmata[ia] - vmata[ia].transpose(0,2,1)
+        vmatb[ia] = -vmatb[ia] - vmatb[ia].transpose(0,2,1)
 
     return vmata, vmatb
 
