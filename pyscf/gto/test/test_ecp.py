@@ -504,6 +504,40 @@ Eu F
                             worst = max(worst, err)
         self.assertLess(worst, 1e-10)
 
+    def test_ecp_grad_high_angular_momentum(self):
+        # The derivative raises l by one. The angular integrals then need
+        # l = 13 for a pair of i shells and l = 15 for a pair of k shells.
+        for l in (6, 7):
+            basis = {'Na': [[l, [.8, 1]]], 'H': [[l, [.6, 1]]]}
+            mol = gto.M(atom='Na .1 .2 0; H 0 0 1.6', unit='B', basis=basis,
+                        ecp={'Na': 'lanl2dz'}, spin=None)
+            p0, p1 = mol.aoslice_by_atom()[1,2:]
+            ipnuc = mol.intor('ECPscalar_ipnuc')
+            # H has no ECP. Only its AOs depend on its position.
+            mat = numpy.zeros((mol.nao, mol.nao))
+            mat[p0:p1] -= ipnuc[2,p0:p1]
+            mat += mat.T
+            mat1 = mol.set_geom_('Na .1 .2 0; H 0 0 1.5999', inplace=False).intor('ECPscalar')
+            mat2 = mol.set_geom_('Na .1 .2 0; H 0 0 1.6001', inplace=False).intor('ECPscalar')
+            ref = (mat2 - mat1) / 2e-4
+            self.assertTrue(abs(ref).max() > 1e-2, msg=f'l={l}')
+            self.assertAlmostEqual(abs(mat - ref).max(), 0, 6, msg=f'l={l}')
+
+    def test_ecp_hessian_high_angular_momentum(self):
+        # l = 14 in the angular integrals
+        basis = {'Na': [[6, [.8, 1]]], 'H': [[6, [.6, 1]]]}
+        mol = gto.M(atom='Na .1 .2 0; H 0 0 1.6', unit='B', basis=basis,
+                    ecp={'Na': 'lanl2dz'}, spin=None)
+        nao = mol.nao
+        p0, p1 = mol.aoslice_by_atom()[1,2:]
+        mat = numpy.zeros((9, nao, nao))
+        mat[:,p0:p1] -= mol.intor('ECPscalar_ipipnuc', comp=9)[:,p0:p1]
+        mat[:,:,p0:p1] -= mol.intor('ECPscalar_ipnucip', comp=9)[:,:,p0:p1]
+        mat1 = mol.set_geom_('Na .1 .2 0; H 0 0 1.5999', inplace=False).intor('ECPscalar_ipnuc')
+        mat2 = mol.set_geom_('Na .1 .2 0; H 0 0 1.6001', inplace=False).intor('ECPscalar_ipnuc')
+        ref = (mat2 - mat1) / 2e-4
+        self.assertTrue(abs(ref).max() > 1e-2)
+        self.assertAlmostEqual(abs(mat.reshape(3,3,nao,nao)[:,2] - ref).max(), 0, 5)
 
 if __name__ == '__main__':
     print("Full Tests for ECP")
