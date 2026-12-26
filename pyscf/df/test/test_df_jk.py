@@ -244,6 +244,14 @@ class KnownValues(unittest.TestCase):
             self.assertAlmostEqual(abs(vj0-vj1).max(), 0, 9)
             self.assertAlmostEqual(abs(vk0-vk1).max(), 0, 9)
 
+        # Without half transformation, the tagged orbitals are not used
+        wrong = lib.tag_array(dms, mo1=[x*2 for x in mo1], occ_coeff=occ_coeff)
+        with lib.temporary_env(mf.with_df, half_transform_mo1=False):
+            for omega in (None, .3):
+                vk0 = mf.get_jk(mol, dms, hermi=1, omega=omega)[1]
+                vk1 = mf.get_jk(mol, wrong, hermi=1, omega=omega)[1]
+                self.assertAlmostEqual(abs(vk0-vk1).max(), 0, 12)
+
         # Integrals are read in small blocks
         vk0 = mf.get_jk(mol, dms, hermi=1)[1]
         with lib.temporary_env(mf.with_df, max_memory=0):

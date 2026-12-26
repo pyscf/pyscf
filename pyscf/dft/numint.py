@@ -1361,16 +1361,14 @@ def _format_uks_dm(dms):
             dmb = lib.tag_array(dmb, mo_coeff=mo_coeff[1], mo_occ=mo_occ[1])
     return dma, dmb
 
-def _nr_fxc_active_ao(ni, mol, grids, fxc, dms, max_memory=2000, cutoff=1e-10):
+def _nr_fxc_active_ao(ni, mol, grids, fxc, dms, max_memory=2000):
     '''Contract the XC kernel with many symmetric density matrices. In small
-    blocks of grids, only a few AOs are not negligible.
+    blocks of grids, only a few AOs are not negligible. AOs smaller than
+    ni.fxc_ao_cutoff are neglected in each block of grids.
 
     Args:
         fxc : array of shape (nspin,nvar,nspin,nvar,ngrids)
         dms : real symmetric matrices of shape (nset,nao,nao) or (2,nset,nao,nao)
-
-    Kwargs:
-        cutoff : AOs smaller than this value are neglected in each block of grids
 
     Returns:
         XC matrices, in the same shape as dms
@@ -1394,7 +1392,7 @@ def _nr_fxc_active_ao(ni, mol, grids, fxc, dms, max_memory=2000, cutoff=1e-10):
         if ao.ndim == 2:
             ao = ao[numpy.newaxis]
         ao_max = numpy.maximum(ao.max(axis=1), -ao.min(axis=1)).max(axis=0)
-        idx = numpy.where(ao_max > cutoff)[0]
+        idx = numpy.where(ao_max > ni.fxc_ao_cutoff)[0]
         nact = len(idx)
         if nact == 0:
             continue
@@ -2961,9 +2959,14 @@ class NumInt(lib.StreamObject, LibXCMixin):
             The Coulomb attenuation parameter for range-separated functionals.
             If specified, this value will replace the default setting in libxc
             when evaluating the libxc RSH functional.
+        fxc_ao_cutoff : float
+            AOs smaller than this value are neglected in each block of grids
+            when the XC kernel is contracted with the first order density
+            matrices of the CPHF equations.
     '''
 
     cutoff = CUTOFF * 1e2  # cutoff for small AO product
+    fxc_ao_cutoff = getattr(__config__, 'dft_numint_fxc_ao_cutoff', 1e-10)
 
     @lib.with_doc(nr_vxc.__doc__)
     def nr_vxc(self, mol, grids, xc_code, dms, spin=0, relativity=0, hermi=0,

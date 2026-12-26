@@ -796,6 +796,14 @@ class KnownValues(unittest.TestCase):
                                max_memory=0) # small blocks
             self.assertAlmostEqual(abs(v0-v1).max(), 0, 9)
 
+        # fxc_ao_cutoff=0 keeps all AOs. A huge value neglects all of them
+        ni.fxc_ao_cutoff = 0
+        v1 = ni.nr_uks_fxc(mol, grids, xc, dm0, tagged, hermi=1, fxc=fxc)
+        self.assertAlmostEqual(abs(v0-v1).max(), 0, 11)
+        ni.fxc_ao_cutoff = 1e9
+        v1 = ni.nr_uks_fxc(mol, grids, xc, dm0, tagged, hermi=1, fxc=fxc)
+        self.assertEqual(abs(v1).max(), 0)
+
 
 if __name__ == "__main__":
     print("Test numint")
