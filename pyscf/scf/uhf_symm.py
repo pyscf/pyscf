@@ -201,8 +201,8 @@ def canonicalize(mf, mo_coeff, mo_occ, fock=None):
     occidxb = mo_occ[1] == 1
     viridxa = ~occidxa
     viridxb = ~occidxb
-    mo_a = numpy.empty_like(mo_coeff[0])
-    mo_b = numpy.empty_like(mo_coeff[1])
+    mo_a = numpy.empty_like(mo_coeff[0], dtype=numpy.result_type(mo_coeff[0], fock[0]))
+    mo_b = numpy.empty_like(mo_coeff[1], dtype=numpy.result_type(mo_coeff[1], fock[1]))
     mo = [mo_a, mo_b]
     mo_e = numpy.empty(mo_occ.shape)
     s = mf.get_ovlp()
