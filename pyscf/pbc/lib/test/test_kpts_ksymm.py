@@ -24,6 +24,7 @@ from pyscf.pbc import gto
 from pyscf.pbc import scf
 from pyscf.pbc.scf import khf, kuhf
 from pyscf.pbc.lib import kpts as libkpts
+from pyscf.pbc.symm.space_group import SPGElement
 
 
 
@@ -146,6 +147,23 @@ class KnownValues(unittest.TestCase):
             rho += kpts.symmetrize_density(rho_k, k, cell.mesh)
         rho *= 1.0 / kpts.nkpts
         self.assertAlmostEqual(abs(rho - rho0).max(), 0, 8)
+
+
+class DensitySymmetryTests(unittest.TestCase):
+    def test_fractional_translation_mesh_shift(self):
+        mesh = (90, 90, 6)
+        # The inverse operation shifts both signs towards zero under truncation.
+        # Include a six-decimal translation accepted by the mesh tolerance.
+        kpts = libkpts.KPoints()
+        kpts.ops = [SPGElement(trans=[np.nextafter(1/3, 0),
+                                      np.nextafter(-1/6, 0), 0.166666])]
+        kpts.stars_ops = [[0]]
+        grid = np.arange(np.prod(mesh), dtype=float).reshape(mesh)
+        for density in (grid, grid * (1 + 2j)):
+            with self.subTest(dtype=density.dtype):
+                expected = np.roll(density, (30, -15, 1), axis=(0, 1, 2))
+                actual = kpts.symmetrize_density(density, 0, mesh)
+                np.testing.assert_array_equal(actual, expected)
 
 
 class SmallCellTests(unittest.TestCase):

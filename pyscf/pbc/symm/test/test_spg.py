@@ -77,6 +77,21 @@ class KnownValues(unittest.TestCase):
         self.assertEqual(len(geom.search_space_group_ops(cell, rotations, tol=1e-6)), 3)
         self.assertEqual(len(geom.search_space_group_ops(cell, rotations, tol=1e-7)), 1)
 
+    def test_translation_one_to_one_matching(self):
+        # With a shift of 3 Bohr, both Ne atoms near zero have the same
+        # nearest target. The second target is usable only in the first case.
+        rotations = [np.eye(3, dtype=int)]
+        for offset, expected in [(0.7e-6, True), (1.3e-6, False)]:
+            with self.subTest(offset=offset):
+                cell = gto.Cell(
+                    a=np.diag([9., 10., 11.]), unit='Bohr', basis='sto-3g',
+                    atom=[('He', (x, 0, 0)) for x in (0.2, 3.2, 6.2)] +
+                         [('Ne', (x, 0, 0)) for x in
+                          (0., 0.2e-6, 3., 3. + offset, 6., 6. + offset)]).build()
+                ops = geom.search_space_group_ops(cell, rotations, tol=1e-6)
+                found = any(abs(op.trans[0] - 1/3) < 1e-12 for op in ops)
+                self.assertEqual(found, expected)
+
     @unittest.skipIf(not has_spglib, "spglib not found")
     def test_D4h_vs_spglib(self):
         dim = 3

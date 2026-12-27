@@ -111,20 +111,23 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
     # Bound each fractional displacement using the Cartesian component tolerance.
     scale = 1 / np.abs(np.linalg.inv(a)).sum(axis=0)
     search_tol = tol + np.finfo(float).eps * scale.max()
+    # The nearest-neighbor query uses a strict upper bound.
+    query_bound = np.nextafter(search_tol, np.inf)
     wrapped = np.mod(coords * scale, scale)
     # A negative value close to zero can round up to the box size.
     wrapped[wrapped == scale] = 0
+    atom_coords = {atm: coords[idx] for atm, idx in atmgrp.items()}
     trees = {atm: cKDTree(wrapped[idx], boxsize=scale) for atm, idx in atmgrp.items()}
     decimals = -int(np.log10(tol))
 
-    def test_trans_rounded(R, t, spin_inverse=False):
-        for atm, idx in atmgrp.items():
+    def test_trans_rounded(rotated, t, spin_inverse=False):
+        for atm, x in rotated.items():
             target_atm = atmgrp_spin_inv[atm] if spin_inverse else atm
-            target = atmgrp[target_atm]
-            if len(idx) != len(target):
+            target = atom_coords[target_atm]
+            if len(x) != len(target):
                 return False
-            xt = np.dot(coords[idx], R.T) + t
-            x_xt = np.concatenate((coords[target], xt))
+            xt = x + t
+            x_xt = np.concatenate((target, xt))
             x_xt = np.mod(np.round(np.mod(x_xt, 1), decimals), 1)
             x_xt = x_xt[np.lexsort(x_xt.T)]
             diff = np.dot(x_xt[::2] - x_xt[1::2], a)
@@ -132,29 +135,42 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
                 return False
         return True
 
-    def test_trans(R, t, spin_inverse=False):
-        for atm, idx in atmgrp.items():
+    def test_trans(rotated, t, spin_inverse=False):
+        for atm, x in rotated.items():
             target_atm = atmgrp_spin_inv[atm] if spin_inverse else atm
-            target = atmgrp[target_atm]
-            if len(idx) != len(target):
+            target = atom_coords[target_atm]
+            natm = len(x)
+            if natm != len(target):
                 return False
-            xt = np.dot(coords[idx], R.T) + t
-            neighbors = trees[target_atm].query_ball_point(xt * scale, search_tol, p=np.inf)
+            xt = x + t
+            points = xt * scale
+            tree = trees[target_atm]
+            _, dst = tree.query(points, p=np.inf, distance_upper_bound=query_bound)
+            if (dst == natm).any():
+                return False
+            diff = xt - target[dst]
+            diff -= np.rint(diff)
+            if ((np.abs(np.dot(diff, a)) <= tol).all() and
+                    np.unique(dst).size == natm):
+                continue
+
+            # The nearest candidates may collide or fail the Cartesian check.
+            neighbors = tree.query_ball_point(points, search_tol, p=np.inf)
             counts = np.fromiter(map(len, neighbors), dtype=int)
             if (counts == 0).any():
                 return False
-            src = np.repeat(np.arange(len(idx)), counts)
+            src = np.repeat(np.arange(natm), counts)
             dst = np.concatenate(neighbors).astype(int)
-            diff = xt[src] - coords[np.asarray(target)[dst]]
+            diff = xt[src] - target[dst]
             diff -= np.rint(diff)
             valid = (np.abs(np.dot(diff, a)) <= tol).all(axis=1)
-            if len(src) == len(idx):
-                if not valid.all() or np.unique(dst).size != len(idx):
+            if len(src) == natm:
+                if not valid.all() or np.unique(dst).size != natm:
                     return False
             else:
                 # Overlapping neighborhoods still require a one-to-one match.
                 graph = csr_matrix((valid[valid], (src[valid], dst[valid])),
-                                   shape=(len(idx), len(idx)))
+                                   shape=(natm, natm))
                 if (maximum_bipartite_matching(graph) < 0).any():
                     return False
         return True
@@ -171,6 +187,7 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
     translation_tol = tol / np.abs(a).sum(axis=0).max()
     ops = []
     for rot in rotations:
+        rotated = {atm: np.dot(xyz, rot.T) for atm, xyz in atom_coords.items()}
         w = x - np.dot(x[0], rot.T)
         if x_spin_inv is not None:
             w_spin_inv = x_spin_inv - np.dot(x[0], rot.T)
@@ -183,8 +200,8 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
         # unmatched candidates, use the original coordinates and translations.
         matched = np.zeros(len(rounded), dtype=bool)
         for i, trans in enumerate(rounded):
-            if (test_trans_rounded(rot, trans) or
-                    (has_spin and test_trans_rounded(rot, trans, True))):
+            if (test_trans_rounded(rotated, trans) or
+                    (has_spin and test_trans_rounded(rotated, trans, True))):
                 ops.append(SPGElement(rot, trans))
                 matched[i] = True
 
@@ -195,7 +212,7 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
             key = tuple(np.rint(trans / translation_tol))
             if key in accepted:
                 continue
-            if test_trans(rot, trans) or (has_spin and test_trans(rot, trans, True)):
+            if test_trans(rotated, trans) or (has_spin and test_trans(rotated, trans, True)):
                 ops.append(SPGElement(rot, trans))
                 accepted.add(key)
     return ops

@@ -302,7 +302,7 @@ class SpaceGroup(lib.StreamObject):
                 self.ops.append(SPGElement(rot, trans))
         elif self.backend == 'pyscf':
             self.ops = geom.search_space_group_ops(self.cell, tol=self.symprec)
-            pg_symbol = geom.get_crystal_class(self.cell, tol=self.symprec)[0]
+            pg_symbol = geom.get_crystal_class(self.cell, ops=self.ops)[0]
             #TODO add space group symbol
             spg_symbol = None
             spg_no = None
