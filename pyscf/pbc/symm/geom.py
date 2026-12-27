@@ -119,16 +119,17 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
     atom_coords = {atm: coords[idx] for atm, idx in atmgrp.items()}
     trees = {atm: cKDTree(wrapped[idx], boxsize=scale) for atm, idx in atmgrp.items()}
     decimals = -int(np.log10(tol))
+    rounded_coords = {atm: np.mod(np.round(np.mod(x, 1), decimals), 1)
+                      for atm, x in atom_coords.items()}
 
     def test_trans_rounded(rotated, t, spin_inverse=False):
         for atm, x in rotated.items():
             target_atm = atmgrp_spin_inv[atm] if spin_inverse else atm
-            target = atom_coords[target_atm]
+            target = rounded_coords[target_atm]
             if len(x) != len(target):
                 return False
-            xt = x + t
+            xt = np.mod(np.round(np.mod(x + t, 1), decimals), 1)
             x_xt = np.concatenate((target, xt))
-            x_xt = np.mod(np.round(np.mod(x_xt, 1), decimals), 1)
             x_xt = x_xt[np.lexsort(x_xt.T)]
             diff = np.dot(x_xt[::2] - x_xt[1::2], a)
             if (np.abs(diff) > tol).any():
@@ -151,7 +152,7 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
             diff = xt - target[dst]
             diff -= np.rint(diff)
             if ((np.abs(np.dot(diff, a)) <= tol).all() and
-                    np.unique(dst).size == natm):
+                    (np.bincount(dst, minlength=natm) == 1).all()):
                 continue
 
             # The nearest candidates may collide or fail the Cartesian check.
@@ -178,6 +179,7 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
     grp_len_min = min(len(v) for v in atmgrp.values())
     atm, value = next((k, value) for k, value in atmgrp.items()
                       if len(value) == grp_len_min)
+    anchor_atm = atm
     x = coords[value]
     x_spin_inv = None
     if atm[-2:] in ['_u', '_d']:
@@ -207,6 +209,14 @@ def search_space_group_ops(cell, rotations=None, tol=SYMPREC):
 
         w = w[~matched[inverse]]
         w[w >= 1 - translation_tol / 2] -= 1
+        if not has_spin and len(x) > 2:
+            # Reject translations missing a neighbor for either of the first two
+            # atoms before querying all atoms. The first atom generated the
+            # translations, so also probe the second atom.
+            points = (rotated[anchor_atm][:2] + w[:, None, :]) * scale
+            _, dst = trees[anchor_atm].query(points, p=np.inf,
+                                            distance_upper_bound=query_bound)
+            w = w[(dst != len(x)).all(axis=1)]
         accepted = set()
         for trans in w:
             key = tuple(np.rint(trans / translation_tol))
