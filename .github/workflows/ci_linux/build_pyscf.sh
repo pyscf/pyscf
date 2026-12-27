@@ -8,7 +8,7 @@ cmake_args=()
 if [ "$(uname -m)" = "x86_64" ]; then
     # Download to a file so retries can discard partial transfers.
     curl --fail --location --retry 3 --output deps.tar.gz \
-        "https://media.githubusercontent.com/media/pyscf/pyscf-build-deps/refs/heads/master/pyscf-2.14.1-deps.tar.gz"
+        "https://media.githubusercontent.com/media/pyscf/pyscf-build-deps/refs/heads/master/pyscf-2.16.0-deps.tar.gz"
     tar xzf deps.tar.gz
     rm -f deps.tar.gz
     cmake_args+=(-DBUILD_LIBXC=OFF -DBUILD_LIBCINT=OFF)
