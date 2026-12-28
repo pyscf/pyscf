@@ -151,7 +151,7 @@ VDW = 1/BOHR * numpy.array((unknown,  # Ghost atom
     1.98,       # 53 I  [1]
     2.16,       # 54 Xe [1]
     3.43,       # 55 Cs [5]
-    2.49,       # 56 Ba [5]
+    2.68,       # 56 Ba [5]
     unknown,    # 57 La
     unknown,    # 58 Ce
     unknown,    # 59 Pr
@@ -205,7 +205,7 @@ VDW = 1/BOHR * numpy.array((unknown,  # Ghost atom
 # J. Am. Chem. Soc., 1992, 114 (25), pp 10024-10035
 UFF = 1/BOHR * numpy.array((unknown,  # Ghost atom
     1.4430,     #  1  H
-    1.8100,     #  2  He
+    1.1810,     #  2  He
     1.2255,     #  3  Li
     1.3725,     #  4  Be
     2.0415,     #  5  B
