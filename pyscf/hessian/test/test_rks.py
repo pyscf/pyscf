@@ -132,6 +132,17 @@ class KnownValues(unittest.TestCase):
         hess_2 = mf.Hessian().kernel(atmlst=atmlst)
         self.assertAlmostEqual(abs(hess_1-hess_2).max(), 0.0, 4)
 
+    def test_nlc_partial_hess_atmlst(self):
+        mf = mol.RKS(xc='wb97m_v')
+        mf.grids.level = 0
+        mf.nlcgrids.level = 0
+        mf.kernel()
+        hobj = mf.Hessian()
+        ref = hobj.partial_hess_elec()
+        atmlst = [2, 0]
+        e2 = hobj.partial_hess_elec(atmlst=atmlst)
+        self.assertAlmostEqual(abs(e2 - ref[numpy.ix_(atmlst,atmlst)]).max(), 0, 9)
+
     def test_vxc_deriv2(self):
         # _get_vxc_deriv2 is kept for external packages; check it against _get_exc_deriv2
         for xc in ('lda,vwn', 'pbe,pbe', 'm06l'):
