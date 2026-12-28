@@ -92,6 +92,12 @@ def finite_partial_diff(mf):
     natm = mol.natm
     e2ref = [grad_partial_R(ia, .5e-3) for ia in range(mol.natm)]
     e2ref = numpy.asarray(e2ref).reshape(natm,3,natm,3).transpose(0,2,1,3)
+    # The grids do not move here. Moving one atom away from its own grids is not
+    # accurate. Move all the other atoms in the opposite direction instead.
+    for ia in range(natm):
+        e2ref[ia,ia] = 0
+        diag = -e2ref[:,ia].sum(axis=0)
+        e2ref[ia,ia] = (diag + diag.T) * .5
     return e2ref
 
 class KnownValues(unittest.TestCase):
@@ -142,19 +148,48 @@ class KnownValues(unittest.TestCase):
                     ref = numpy.einsum('xypq,pq->xy', vxc[ia][:,:,q0:q1], dm[q0:q1]) * 2
                     self.assertAlmostEqual(abs(de[ia,ja] - ref).max(), 0, 9)
 
+    def test_vxc_diag(self):
+        # _get_vxc_diag is kept for external packages. On dense grids it agrees with
+        # the diagonal blocks obtained from translational invariance.
+        for xc in ('lda,vwn', 'pbe,pbe', 'tpss'):
+            mf = mol.RKS(xc=xc)
+            mf.grids.level = 7
+            mf.max_cycle = 1
+            mf.kernel()
+            hobj = mf.Hessian()
+            dm = mf.make_rdm1()
+            args = hobj, mf.mo_coeff, mf.mo_occ
+            vxc = rks_hess._get_vxc_diag(*args, 2000)
+            de = rks_hess._get_exc_deriv2(*args, range(mol.natm), 2000)
+            e2 = rks_hess._get_exc_hess(*args, range(mol.natm), 2000, rks_hess._get_exc_deriv2)
+            for ia, (p0, p1) in enumerate(mol.aoslice_by_atom()[:,2:]):
+                ref = de[ia,ia] + numpy.einsum('xypq,pq->xy', vxc[:,:,p0:p1], dm[p0:p1]) * 2
+                self.assertAlmostEqual(abs(e2[ia,ia] - ref).max(), 0, 3)
+
+    def test_heavy_atom_hess(self):
+        # Without grid response, the diagonal blocks of heavy atoms were not accurate
+        mol = gto.M(atom='Br 0 0 0; H 0 0 1.41', basis='sto-3g', verbose=0)
+        for mf in (mol.RKS(xc='tpss'), mol.RKS(xc='tpss').density_fit()):
+            mf.conv_tol = 1e-12
+            mf.kernel()
+            hess = mf.Hessian().kernel()
+            g_scanner = mf.nuc_grad_method().set(grid_response=True).as_scanner()
+            e1 = g_scanner(mol.set_geom_('Br 0 0 0.001; H 0 0 1.41', inplace=False))[1]
+            e2 = g_scanner(mol.set_geom_('Br 0 0 -.001; H 0 0 1.41', inplace=False))[1]
+            self.assertAlmostEqual(abs(hess[0,:,2] - (e1-e2)/2e-3*lib.param.BOHR).max(), 0, 3)
+
     def test_finite_diff_lda_hess(self):
         mf = dft.RKS(mol)
         mf.conv_tol = 1e-14
         e0 = mf.kernel()
         hess = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(hess), -0.7828771346902333, 4)
+        self.assertAlmostEqual(lib.fp(hess), -0.7830243692, 4)
 
         g_scanner = mf.nuc_grad_method().as_scanner()
         pmol = mol.copy()
         e1 = g_scanner(pmol.set_geom_('O  0. 0. 0.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))[1]
         e2 = g_scanner(pmol.set_geom_('O  0. 0. -.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))[1]
-        #FIXME: errors seems too big
-        self.assertAlmostEqual(abs(hess[0,:,2] - (e1-e2)/2e-4*lib.param.BOHR).max(), 0, 3)
+        self.assertLess(abs(hess[0,:,2] - (e1-e2)/2e-4*lib.param.BOHR).max(), 1e-4)
 
     def test_second_grids_hess(self):
         mf = dft.RKS(mol)
@@ -181,14 +216,13 @@ class KnownValues(unittest.TestCase):
         mf.xc = 'b3lyp5'
         e0 = mf.kernel()
         hess = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(hess), -0.7590878171493624, 4)
+        self.assertAlmostEqual(lib.fp(hess), -0.7592307952, 4)
 
         g_scanner = mf.nuc_grad_method().as_scanner()
         pmol = mol.copy()
         e1 = g_scanner(pmol.set_geom_('O  0. 0. 0.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))[1]
         e2 = g_scanner(pmol.set_geom_('O  0. 0. -.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))[1]
-        #FIXME: errors seems too big
-        self.assertAlmostEqual(abs(hess[0,:,2] - (e1-e2)/2e-4*lib.param.BOHR).max(), 0, 3)
+        self.assertLess(abs(hess[0,:,2] - (e1-e2)/2e-4*lib.param.BOHR).max(), 1e-4)
 
     def test_b3lyp_hess_hard(self):
         # Regression for issue #2702: the CPHF Krylov solver must not
@@ -208,7 +242,7 @@ class KnownValues(unittest.TestCase):
         freqs = thermo.harmonic_analysis(mol, hess)['freq_wavenumber'].real
         freqs = numpy.sort(freqs[freqs > 100])
         numpy.testing.assert_allclose(
-            freqs, [1613.059373, 3874.953453, 4006.022814], atol=2e-3)
+            freqs, [1613.101051, 3874.949861, 4006.008673], atol=2e-3)
 
     @unittest.skipIf(dftd3 is None, "requires the dftd3 library")
     def test_finite_diff_b3lyp_d3_hess_high_cost(self):
@@ -264,7 +298,7 @@ class KnownValues(unittest.TestCase):
         mf.xc = 'wb97x'
         e0 = mf.kernel()
         hess = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(hess), -0.7637876979690904, 4)
+        self.assertAlmostEqual(lib.fp(hess), -0.7641925251, 4)
 
         g_scanner = mf.nuc_grad_method().as_scanner()
         pmol = mol.copy()
@@ -297,7 +331,7 @@ class KnownValues(unittest.TestCase):
         mf.conv_tol = 1e-14
         mf.kernel()
         e2 = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(e2), 0.5586931702431067, 6)
+        self.assertAlmostEqual(lib.fp(e2), 0.5586943599, 6)
         e2ref = finite_diff(mf)
         self.assertAlmostEqual(abs(e2-e2ref).max(), 0, 3)
 
@@ -308,7 +342,7 @@ class KnownValues(unittest.TestCase):
         mf.conv_tol = 1e-14
         mf.kernel()
         e2 = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(e2), 0.5755856712112237, 6)
+        self.assertAlmostEqual(lib.fp(e2), 0.5755835089, 6)
         e2ref = finite_diff(mf)
         self.assertAlmostEqual(abs(e2-e2ref).max(), 0, 4)
 
@@ -319,7 +353,7 @@ class KnownValues(unittest.TestCase):
         mf.conv_tol = 1e-14
         mf.kernel()
         e2 = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(e2), 0.5479869865170132, 6)
+        self.assertAlmostEqual(lib.fp(e2), 0.5479703026, 6)
         e2ref = finite_diff(mf)
         self.assertAlmostEqual(abs(e2-e2ref).max(), 0, 3)
 

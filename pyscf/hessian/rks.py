@@ -72,22 +72,20 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
 
     mem_now = lib.current_memory()[0]
     max_memory = max(2000, mf.max_memory*.9-mem_now)
-    veff_diag = _get_vxc_diag(hessobj, mo_coeff, mo_occ, max_memory)
+    de2 += _get_exc_hess(hessobj, mo_coeff, mo_occ, atmlst, max_memory, _get_exc_deriv2)
     if hybrid and omega != 0:
         with mol.with_range_coulomb(omega):
             vk1 = rhf_hess._get_jk(mol, 'int2e_ipip1', 9, 's2kl',
                                    ['jk->s1il', dm0])[0]
-        veff_diag -= (alpha-hyb)*.5 * vk1.reshape(3,3,nao,nao)
+        veff_diag = -(alpha-hyb)*.5 * vk1.reshape(3,3,nao,nao)
     vk1 = None
     t1 = log.timer_debug1('contracting int2e_ipip1', *t1)
 
     aoslices = mol.aoslice_by_atom()
-    de2 += _get_exc_deriv2(hessobj, mo_coeff, mo_occ, atmlst, max_memory)
     for i0, ia in enumerate(atmlst):
         shl0, shl1, p0, p1 = aoslices[ia]
-        de2[i0,i0] += numpy.einsum('xypq,pq->xy', veff_diag[:,:,p0:p1], dm0[p0:p1])*2
-
         if hybrid and omega != 0:
+            de2[i0,i0] += numpy.einsum('xypq,pq->xy', veff_diag[:,:,p0:p1], dm0[p0:p1])*2
             shls_slice = (shl0, shl1) + (0, mol.nbas)*3
             veff = numpy.zeros((3, 3, nao, nao))
             with mol.with_range_coulomb(omega):
@@ -184,6 +182,7 @@ XXX, XXY, XXZ, XYY, XYZ, XZZ = 10, 11, 12, 13, 14, 15
 YYY, YYZ, YZZ, ZZZ = 16, 17, 18, 19
 
 def _get_vxc_diag(hessobj, mo_coeff, mo_occ, max_memory):
+    # Not used in PySCF any more (see _get_exc_hess). Kept for external packages.
     mol = hessobj.mol
     mf = hessobj.base
     if hessobj.grids is not None:
@@ -459,9 +458,27 @@ def _get_vxc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
 
     return vmat
 
+def _get_exc_hess(hessobj, mo_coeff, mo_occ, atmlst, max_memory, get_exc_deriv2):
+    '''XC contribution to the Hessian blocks at fixed density matrix, including
+    the diagonal blocks (A == B).
+
+    At fixed density matrix, the XC energy does not change when all atoms and their
+    grids move together. The diagonal block is therefore minus the sum of the other
+    blocks in the same row. If it is integrated directly, the grid response is
+    needed, because the integrand is very large near the nucleus.
+    '''
+    natm = hessobj.mol.natm
+    # The sum runs over all atoms, even if only some of them are requested
+    de2 = get_exc_deriv2(hessobj, mo_coeff, mo_occ, range(natm), max_memory)
+    for i in range(natm):
+        de2[i,i] = 0
+        diag = -de2[i].sum(axis=0)
+        de2[i,i] = (diag + diag.T) * .5
+    return de2[numpy.ix_(atmlst, atmlst)]
+
 def _get_exc_deriv2(hessobj, mo_coeff, mo_occ, atmlst, max_memory):
-    '''XC contribution to the Hessian blocks d2E/dR_A dR_B for A, B in atmlst,
-    excluding the A == B term that comes from veff_diag.
+    '''XC contribution to the Hessian blocks d2E/dR_A dR_B for A, B in atmlst.
+    The A == B blocks are not complete (see _get_exc_hess).
 
     Avoids building the (natm,3,3,nao,nao) tensor: the fxc term is contracted
     in grid space via one BLAS-3 product, and the vxc term accumulates one
