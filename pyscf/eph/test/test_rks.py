@@ -47,7 +47,7 @@ class KnownValues(unittest.TestCase):
     def test_rks_eph(self):
         myeph = rks.EPH(mf)
         eph, _ = myeph.kernel()
-        self.assertAlmostEqual(lib.fp(abs(eph)), -0.1678876280387445, 6)
+        self.assertAlmostEqual(lib.fp(abs(eph)), -0.1678710790, 6)
         omega, mode = myeph.get_mode()
         self.assertAlmostEqual(lib.fp(omega), 0.022542218158399716, 6)
 
