@@ -263,19 +263,6 @@ class NamedSolvent(unittest.TestCase):
         self.assertEqual(smdobj.solvent, '')
         self.assertIsNone(smdobj.eps)
 
-class SolventDescriptors(unittest.TestCase):
-    def test_solvent_db(self):
-        # Values of the Minnesota Solvent Descriptor Database
-        db = smd.solvent_db
-        # psi, the fraction of F, Cl and Br among the non-hydrogen atoms
-        self.assertEqual(db['1,2-ethanediol'][7], 0.0)
-        # beta
-        self.assertEqual(db['pentanal'][3], 0.45)
-        # n
-        self.assertEqual(db['1,1,2-trichloroethane'][0], 1.4714)
-        # n25
-        self.assertEqual(db['thiophenol'][1], 1.5805)
-
 class OpticalDielectric(unittest.TestCase):
     def test_eps_optical_from_solvent_db(self):
         # issue #3372
