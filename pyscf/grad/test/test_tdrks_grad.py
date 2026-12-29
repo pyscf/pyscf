@@ -127,7 +127,7 @@ class KnownValues(unittest.TestCase):
         mf.xc = 'm06l'
         mf.conv_tol = 1e-14
         mf.kernel()
-        td = mf.TDA().run(nstates=nstates)
+        td = mf.TDA().run(nstates=nstates, conv_tol=1e-8)
         tdg = td.Gradients()
         g1 = tdg.kernel(state=3)
         self.assertAlmostEqual(g1[0,2], -0.1461843283, 6)
