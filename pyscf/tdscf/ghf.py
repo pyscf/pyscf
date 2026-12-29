@@ -565,7 +565,7 @@ class TDA(TDBase):
         viridx = numpy.where(mo_occ==0)[0]
         e_ia = (mo_energy[viridx] - mo_energy[occidx,None]).ravel()
         nov = e_ia.size
-        nstates = min(nstates, nov)
+        nstates = self._init_guess_nstates(nstates, nov)
 
         if (wfnsym is not None or return_symmetry) and mf.mol.symmetry:
             x_sym = _get_x_sym_table(self).ravel()

@@ -407,7 +407,7 @@ class TDA(TDBase):
         e_ia = mo_energy[viridx] - mo_energy[occidx,None]
 
         nov = e_ia.size
-        nstates = min(nstates, nov)
+        nstates = self._init_guess_nstates(nstates, nov)
         e_ia = e_ia.ravel()
         e_threshold = numpy.sort(e_ia)[nstates-1]
         e_threshold += self.deg_eia_thresh

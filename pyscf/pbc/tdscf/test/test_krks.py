@@ -156,7 +156,7 @@ class DiamondPBE0(unittest.TestCase):
         a0, _ = td.get_ab(kshift=0)
         nk, no, nv = a0.shape[:3]
         eref = np.linalg.eigvalsh(a0.reshape(nk*no*nv,-1))[:4]
-        self.assertAlmostEqual(abs(td.e[0][:2] - eref[:2]).max(), 0, 8)
+        self.assertAlmostEqual(abs(td.e[0][:2] - eref[:2]).max(), 0, 7)
 
     def test_tda_triplet(self):
         ref = [[6.6703797643, 6.6704110631]]

@@ -103,9 +103,24 @@ def eigh(aop, x0, precond, tol_residual=1e-5, lindep=1e-12, nroots=1,
 
     for icyc in range(max_cycle):
         xt, xt_idx = _qr(xt, lindep)
-        # Generate at most space_inc trial vectors
-        xt = xt[:space_inc]
-        xt_idx = xt_idx[:space_inc]
+        if icyc == 0 and len(xt) > nroots * 4:
+            # Account for xs, ax, and heff using complex128 worst-case width
+            # (aop may return complex arrays even for real x0).
+            need_mb = (2 * len(xt) * x0_size + len(xt) * len(xt)) * 16 / 1e6
+            if need_mb > max_memory:
+                raise MemoryError(
+                    f'Initial guess of {len(xt)} independent vectors requires ~{need_mb:.1f} MB, '
+                    f'exceeding max_memory={max_memory} MB in _lr_eig.eigh. '
+                    f'Increase max_memory or reduce deg_eia_thresh/nguess_extra.'
+                )
+            if len(xt) > max_space:
+                max_space = min(len(xt), x0_size)
+        if icyc > 0:
+            # Generate at most space_inc trial vectors. The initial guess is
+            # kept in full because it is not sorted by energy, and truncating
+            # it can drop the lowest states.
+            xt = xt[:space_inc]
+            xt_idx = xt_idx[:space_inc]
 
         row0 = len(xs)
         axt = aop(xt)
@@ -317,6 +332,18 @@ def eig(aop, x0, precond, tol_residual=1e-5, nroots=1, x0sym=None, pick=None,
         x0_orth = x0_orth_ir = xt_sub = None
     if len(x0) == 0:
         raise LinearDependencyError('Empty initial guess')
+    if len(x0) > nroots * 4:
+        # Account for xs, ax, and heff using complex128 worst-case width.
+        need_mb = (2 * len(x0) * x0_size + 4 * len(x0) * len(x0)) * 16 / 1e6
+        if need_mb > max_memory:
+            raise MemoryError(
+                f'Initial guess of {len(x0)} vectors requires ~{need_mb:.1f} MB, '
+                f'exceeding max_memory={max_memory} MB in _lr_eig.eig. '
+                f'Increase max_memory or reduce deg_eia_thresh/nguess_extra.'
+            )
+    if len(x0) > max_space:
+        max_space = len(x0)
+        log.debug(f'Expanded max_space to {max_space} for initial guess')
 
     heff = None
     e = None
@@ -344,7 +371,11 @@ def eig(aop, x0, precond, tol_residual=1e-5, nroots=1, x0sym=None, pick=None,
 
         if heff is None:
             dtype = np.result_type(axt, xt)
-            heff = np.empty((max_space*2,max_space*2), dtype=dtype)
+            heff = np.empty((row1*2, row1*2), dtype=dtype)
+        elif row1 * 2 > heff.shape[0]:
+            new_heff = np.empty((row1*2, row1*2), dtype=dtype)
+            new_heff[:row0*2, :row0*2] = heff[:row0*2, :row0*2]
+            heff = new_heff
 
         h11 = xs[:row0].conj().dot(axt.T).astype(dtype)
         h21 = _conj_dot(xs[:row0], axt).astype(dtype)
@@ -543,6 +574,15 @@ def real_eig(aop, x0, precond, tol_residual=1e-5, nroots=1, x0sym=None, pick=Non
         max_space = space_inc * 2
     max_space = max(max_space, nroots * 4)
     max_space = min(max_space, A_size)
+    if len(V) > max_space:
+        need_mb = (4 * A_size * len(V) + 16 * len(V) * len(V)) * 8 / 1e6
+        if need_mb > max_memory:
+            raise MemoryError(
+                f'Initial guess of {len(V)} vectors requires ~{need_mb:.1f} MB, '
+                f'exceeding max_memory={max_memory} MB in _lr_eig.real_eig. '
+                f'Increase max_memory or reduce deg_eia_thresh/nguess_extra.'
+            )
+        max_space = max(max_space, len(V))
     log.debug(f'Set max_space {max_space}, space_inc {space_inc}')
 
     if x0sym is not None:

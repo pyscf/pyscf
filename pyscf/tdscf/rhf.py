@@ -791,11 +791,15 @@ class TDBase(lib.StreamObject):
     positive_eig_threshold = getattr(__config__, 'tdscf_rhf_TDDFT_positive_eig_threshold', 1e-3)
     # Threshold to handle degeneracy in init guess
     deg_eia_thresh = getattr(__config__, 'tdscf_rhf_TDDFT_deg_eia_thresh', 1e-3)
+    # Number of orbital energy gaps added to the initial guess beyond nstates.
+    # Trial vectors keep the symmetry of the guess. Without extra gaps, states
+    # of an irrep missing from the nstates lowest gaps are never found.
+    nguess_extra = getattr(__config__, 'tdscf_rhf_TDA_nguess_extra', 4)
     # Whether to skip computing NLC response in TDDFT
     exclude_nlc = True
 
     _keys = {
-        'conv_tol', 'nstates', 'singlet', 'lindep', 'level_shift',
+        'conv_tol', 'nstates', 'singlet', 'lindep', 'level_shift', 'nguess_extra',
         'max_cycle', 'mol', 'chkfile', 'frozen', 'wfnsym', 'converged', 'e', 'xy',
     }
 
@@ -848,6 +852,7 @@ class TDBase(lib.StreamObject):
         else:
             log.info('nstates = %d triplet', self.nstates)
         log.info('deg_eia_thresh = %.3e', self.deg_eia_thresh)
+        log.info('nguess_extra = %r', self.nguess_extra)
         log.info('wfnsym = %s', self.wfnsym)
         log.info('conv_tol = %g', self.conv_tol)
         log.info('eigh lindep = %g', self.lindep)
@@ -867,6 +872,12 @@ class TDBase(lib.StreamObject):
             self.mol = mol
         self._scf.reset(mol)
         return self
+
+    def _init_guess_nstates(self, nstates, nov):
+        extra = self.nguess_extra
+        if isinstance(extra, bool) or not isinstance(extra, (int, numpy.integer)) or extra < 0:
+            raise ValueError(f'nguess_extra must be a non-negative integer, got {extra!r}')
+        return min(nstates + int(extra), nov)
 
     get_frozen_mask = get_frozen_mask
 
@@ -971,7 +982,9 @@ class TDA(TDBase):
 
         Kwargs:
             nstates : int
-                The number of initial guess vectors.
+                The number of target states. The guess contains the
+                nstates + self.nguess_extra lowest orbital energy gaps and
+                the gaps degenerate with them (within self.deg_eia_thresh).
             wfnsym : int or str
                 The irrep label or ID of the wavefunction.
             return_symmetry : bool
@@ -987,7 +1000,7 @@ class TDA(TDBase):
         viridx = numpy.where(mo_occ==0)[0]
         e_ia = (mo_energy[viridx] - mo_energy[occidx,None]).ravel()
         nov = e_ia.size
-        nstates = min(nstates, nov)
+        nstates = self._init_guess_nstates(nstates, nov)
 
         if (wfnsym is not None or return_symmetry) and mf.mol.symmetry:
             x_sym = _get_x_sym_table(self).ravel()
