@@ -57,6 +57,166 @@ def gen_tda_operation(mf, fock_ao=None, singlet=True, wfnsym=None, with_nlc=True
     return _gen_tda_operation(td, fock_ao, singlet, wfnsym)
 gen_tda_hop = gen_tda_operation
 
+def _use_df_mo_jk(td, mf, mo_coeff):
+    from pyscf.df import df, df_jk
+    if not (isinstance(mf, df_jk._DFHF) and mf.with_df is not None and not mf.only_dfj):
+        return False
+    if type(mf.with_df) is not df.DF:
+        return False
+    if type(mf).get_jk is not df_jk._DFHF.get_jk:
+        return False
+    if type(mf).gen_response is not scf.hf.RHF.gen_response:
+        return False
+    if type(td).gen_response is not TDBase.gen_response:
+        return False
+    if mo_coeff.dtype != numpy.float64:
+        return False
+    if isinstance(mf, scf.hf.KohnShamDFT):
+        if not mf._numint.is_hybrid_xc(mf.xc):
+            return False
+        if not td.exclude_nlc and mf.do_nlc():
+            return False
+    return True
+
+def _gen_df_rhf_mo_vind(td, orbo, orbv, e_ia, singlet, wfnsym, sym_forbid, is_tda):
+    from pyscf.df import df_jk
+    mf = td._scf
+    mol = mf.mol
+    dfobj = mf.with_df
+    nao, nocc = orbo.shape
+    nvir = orbv.shape[1]
+    idx = numpy.arange(nao)
+
+    mem_now = lib.current_memory()[0]
+    max_memory = max(2000, mf.max_memory * .8 - mem_now)
+    is_dft = isinstance(mf, scf.hf.KohnShamDFT)
+
+    if is_dft:
+        ni = mf._numint
+        grids = getattr(mf, 'second_grids', None)
+        if grids is None:
+            grids = mf.grids
+        if grids.coords is None:
+            grids.build(with_non0tab=True)
+        if td.exclude_nlc and mf.do_nlc():
+            logger.warn(td, 'NLC functional found in the DFT object. Its contribution is '
+                        'excluded from the TDDFT response function.')
+        omega, alpha, hyb = ni.rsh_and_hybrid_coeff(mf.xc, mol.spin)
+        rho0, vxc, fxc = ni.cache_xc_kernel(mol, grids, mf.xc, mf.mo_coeff, mf.mo_occ, 1)
+        fxc *= .5
+        k_specs = []
+        if omega == 0:
+            k_specs.append((0, hyb))
+        elif alpha == 0:
+            k_specs.append((-omega, hyb))
+        elif hyb == 0:
+            k_specs.append((omega, alpha))
+        else:
+            k_specs.append((0, hyb))
+            k_specs.append((omega, alpha - hyb))
+    else:
+        k_specs = [(0, 1.0)]
+
+    # Precompute occupied-occupied 3-center integrals L_oo = (L|ij) once per solve
+    df_mem = dfobj.max_memory - lib.current_memory()[0]
+    k_terms = []
+    has_omega0_k = False
+    for om, weight in k_specs:
+        if om == 0:
+            has_omega0_k = True
+            L_oo = df_jk._precompute_loo(dfobj, orbo, max_memory=df_mem)
+        else:
+            with dfobj.range_coulomb(om) as rsh_df:
+                L_oo = df_jk._precompute_loo(rsh_df, orbo, max_memory=df_mem)
+        k_terms.append((om, weight, L_oo))
+
+    def _eval_mo_response(xs, ys=None):
+        nset = xs.shape[0]
+        need_dms = is_dft or singlet
+        dms = dmtril = None
+        if need_dms:
+            dms = lib.einsum('xov,pv,qo->xpq', xs, orbv, orbo * 2)
+            if ys is not None:
+                dms += lib.einsum('xov,qv,po->xpq', ys, orbv, orbo * 2)
+            if singlet:
+                dmtril = lib.pack_tril(dms + dms.transpose(0, 2, 1))
+                dmtril[:, idx * (idx + 1) // 2 + idx] *= .5
+
+        Wx = lib.einsum('xov,pv->xpo', xs, orbv)
+        Wy = lib.einsum('xov,pv->xpo', ys, orbv) if ys is not None else None
+
+        vj = None
+        vk_top = numpy.zeros((nset, nocc, nvir))
+        vk_bot = numpy.zeros((nset, nocc, nvir)) if ys is not None else None
+
+        if singlet and not has_omega0_k:
+            vj = df_jk.get_jk(dfobj, dms, hermi=0, with_j=True, with_k=False)[0]
+
+        for om, weight, L_oo in k_terms:
+            do_j = singlet and (om == 0)
+            if om == 0:
+                vj_i, vkt, vkb = df_jk._get_jk_mo_td(
+                    dfobj, orbo, orbv, Wx, Wy, L_oo=L_oo,
+                    with_j=do_j, dmtril=dmtril)
+            else:
+                with dfobj.range_coulomb(om) as rsh_df:
+                    vj_i, vkt, vkb = df_jk._get_jk_mo_td(
+                        rsh_df, orbo, orbv, Wx, Wy, L_oo=L_oo, with_j=False)
+            if do_j:
+                vj = vj_i
+            vk_top += weight * vkt
+            if ys is not None:
+                vk_bot += weight * vkb
+
+        v1ao = None
+        if is_dft:
+            v1ao = ni.nr_rks_fxc_st(mol, grids, mf.xc, None, dms, 0, singlet,
+                                    rho0, vxc, fxc, max_memory=max_memory)
+            if singlet:
+                v1ao += vj
+        elif singlet:
+            v1ao = vj
+
+        if v1ao is not None:
+            v1_top = lib.einsum('xpq,qo,pv->xov', v1ao, orbo, orbv) - vk_top
+            if ys is not None:
+                v1_bot = lib.einsum('xpq,po,qv->xov', v1ao, orbo, orbv) - vk_bot
+            else:
+                v1_bot = None
+        else:
+            v1_top = -vk_top
+            v1_bot = -vk_bot if ys is not None else None
+        return v1_top, v1_bot
+
+    if is_tda:
+        def vind(zs):
+            zs = numpy.asarray(zs).reshape(-1, nocc, nvir)
+            if wfnsym is not None and mol.symmetry:
+                zs = numpy.copy(zs)
+                zs[:, sym_forbid] = 0
+            v1mo = _eval_mo_response(zs)[0]
+            v1mo += numpy.einsum('xia,ia->xia', zs, e_ia)
+            if wfnsym is not None and mol.symmetry:
+                v1mo[:, sym_forbid] = 0
+            return v1mo.reshape(v1mo.shape[0], -1)
+    else:
+        def vind(xys):
+            xys = numpy.asarray(xys).reshape(-1, 2, nocc, nvir)
+            if wfnsym is not None and mol.symmetry:
+                xys = numpy.copy(xys)
+                xys[:, :, sym_forbid] = 0
+            xs, ys = xys.transpose(1, 0, 2, 3)
+            v1_top, v1_bot = _eval_mo_response(xs, ys)
+            v1_top += numpy.einsum('xia,ia->xia', xs, e_ia)
+            v1_bot += numpy.einsum('xia,ia->xia', ys, e_ia)
+            if wfnsym is not None and mol.symmetry:
+                v1_top[:, sym_forbid] = 0
+                v1_bot[:, sym_forbid] = 0
+            nz = xys.shape[0]
+            return numpy.hstack((v1_top.reshape(nz, -1), -v1_bot.reshape(nz, -1)))
+
+    return vind
+
 def _gen_tda_operation(td, fock_ao=None, singlet=True, wfnsym=None):
     assert fock_ao is None
     mf = td._scf
@@ -74,6 +234,7 @@ def _gen_tda_operation(td, fock_ao=None, singlet=True, wfnsym=None):
     orbv = mo_coeff[:,viridx]
     orbo = mo_coeff[:,occidx]
 
+    sym_forbid = None
     if wfnsym is not None and mol.symmetry:
         if isinstance(wfnsym, str):
             wfnsym = symm.irrep_name2id(mol.groupname, wfnsym)
@@ -85,6 +246,11 @@ def _gen_tda_operation(td, fock_ao=None, singlet=True, wfnsym=None):
     if wfnsym is not None and mol.symmetry:
         hdiag[sym_forbid] = 0
     hdiag = hdiag.ravel()
+
+    if _use_df_mo_jk(td, mf, mo_coeff):
+        vind = _gen_df_rhf_mo_vind(
+            td, orbo, orbv, e_ia, singlet, wfnsym, sym_forbid, is_tda=True)
+        return vind, hdiag
 
     vresp = td.gen_response(singlet=singlet, hermi=0)
 
@@ -1114,6 +1280,7 @@ def _gen_tdhf_operation(td, fock_ao=None, singlet=True, wfnsym=None):
     orbv = mo_coeff[:,viridx]
     orbo = mo_coeff[:,occidx]
 
+    sym_forbid = None
     if wfnsym is not None and mol.symmetry:
         if isinstance(wfnsym, str):
             wfnsym = symm.irrep_name2id(mol.groupname, wfnsym)
@@ -1125,6 +1292,12 @@ def _gen_tdhf_operation(td, fock_ao=None, singlet=True, wfnsym=None):
     e_ia = hdiag = mo_energy[viridx].real - mo_energy[occidx,None].real
     if wfnsym is not None and mol.symmetry:
         hdiag[sym_forbid] = 0
+
+    if _use_df_mo_jk(td, mf, mo_coeff):
+        vind = _gen_df_rhf_mo_vind(
+            td, orbo, orbv, e_ia, singlet, wfnsym, sym_forbid, is_tda=False)
+        hdiag = numpy.hstack((hdiag.ravel(), -hdiag.ravel()))
+        return vind, hdiag
 
     mem_now = lib.current_memory()[0]
     max_memory = max(2000, mf.max_memory*.8-mem_now)

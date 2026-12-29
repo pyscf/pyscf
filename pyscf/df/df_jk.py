@@ -419,6 +419,147 @@ def get_jk(dfobj, dm, hermi=0, with_j=True, with_k=True, direct_scf_tol=1e-13):
     logger.timer(dfobj, 'df vj and vk', *t0)
     return vj, vk
 
+
+def _precompute_loo(dfobj, orbo, max_memory=None):
+    '''Precompute the 3-center MO integrals (L|ij) for occupied orbitals if they
+    fit within the memory budget; return None to fall back to on-the-fly blocks.
+    '''
+    nao, nocc = orbo.shape
+    if nocc == 0:
+        return numpy.zeros((0, 0, 0))
+    naux = dfobj.get_naoaux()
+    if max_memory is None:
+        max_memory = dfobj.max_memory - lib.current_memory()[0]
+    if naux * nocc * nocc * 8 / 1e6 > max(max_memory * .3, 0):
+        return None
+    L_oo = numpy.empty((naux, nocc, nocc))
+    orbo_F = numpy.asarray(orbo, order='F')
+    blksize = max(4, int(min(dfobj.blockdim, max_memory * .3e6 / 8 / max(nao * nocc, 1))))
+    b0 = 0
+    for eri1 in dfobj.loop(blksize):
+        naux_blk = eri1.shape[0]
+        b1 = b0 + naux_blk
+        L_oo[b0:b1] = _ao2mo.nr_e2(
+            eri1, orbo_F, (0, nocc, 0, nocc), aosym='s2', mosym='s1'
+        ).reshape(naux_blk, nocc, nocc)
+        b0 = b1
+    return L_oo
+
+
+def _get_jk_mo_td(dfobj, orbo, orbv, Wx, Wy=None, L_oo=None, with_j=False,
+                  dmtril=None, max_memory=None):
+    '''Semi-transformed MO-basis DF-JK contraction for real TDA / TDHF / TDDFT.
+
+    For transition density matrices D = Wx @ orbo.T (+ orbo @ Wy.T for TDHF),
+    computes the MO-basis exchange projections:
+        vk_top[x, j, a] = sum_{p,q} orbv[p, a] K[x, p, q] orbo[q, j]
+        vk_bot[x, j, a] = sum_{p,q} orbo[p, j] K[x, p, q] orbv[q, a]  (if Wy is not None)
+    and optionally the AO-basis Coulomb matrix vj in the same pass over _cderi.
+    '''
+    t0 = (logger.process_clock(), logger.perf_counter())
+    fmmm = _ao2mo.libao2mo.AO2MOmmm_bra_nr_s2
+    fdrv = _ao2mo.libao2mo.AO2MOnr_e2_drv
+    ftrans = _ao2mo.libao2mo.AO2MOtranse2_nr_s2
+    null = lib.c_null_ptr()
+
+    nao, nocc = orbo.shape
+    nvir = orbv.shape[1]
+    nset = len(Wx)
+    has_y = Wy is not None
+    if nocc == 0 or nvir == 0 or nset == 0:
+        vk_top = numpy.zeros((nset, nocc, nvir))
+        vk_bot = numpy.zeros((nset, nocc, nvir)) if has_y else None
+        if with_j:
+            vj = 0
+            for eri1 in dfobj.loop():
+                vj += dmtril.dot(eri1.T).dot(eri1)
+            vj = lib.unpack_tril(vj, 1).reshape(nset, nao, nao)
+        else:
+            vj = None
+        return vj, vk_top, vk_bot
+
+    orbo_F = numpy.asarray(orbo, order='F')
+    Wx_F = [numpy.asarray(w, order='F') for w in Wx]
+    if has_y:
+        Wy_F = [numpy.asarray(w, order='F') for w in Wy]
+        y_nonzero = [bool(numpy.any(w)) for w in Wy_F]
+
+    if max_memory is None:
+        max_memory = dfobj.max_memory - lib.current_memory()[0]
+    n_buf = 2 if has_y else 1
+    blksize = max(4, int(min(dfobj.blockdim, max_memory * .3e6 / 8 / max(n_buf * nao * nocc, 1))))
+
+    buf = numpy.empty((blksize * nocc, nao))
+    buf_L = numpy.empty((blksize * nocc, nao)) if has_y else None
+
+    k_top_tilde = numpy.zeros((nset, nao, nocc))
+    k_bot_tilde = numpy.zeros((nset, nao, nocc)) if has_y else None
+    vj = 0
+
+    b0 = 0
+    for eri1 in dfobj.loop(blksize):
+        naux_blk, nao_pair = eri1.shape
+        assert (nao_pair == nao * (nao + 1) // 2)
+        b1 = b0 + naux_blk
+        if with_j:
+            vj += dmtril.dot(eri1.T).dot(eri1)
+
+        if has_y:
+            L_blk = buf_L[:naux_blk * nocc]
+            fdrv(ftrans, fmmm,
+                 L_blk.ctypes.data_as(ctypes.c_void_p),
+                 eri1.ctypes.data_as(ctypes.c_void_p),
+                 orbo_F.ctypes.data_as(ctypes.c_void_p),
+                 ctypes.c_int(naux_blk), ctypes.c_int(nao),
+                 (ctypes.c_int * 4)(0, nocc, 0, nao),
+                 null, ctypes.c_int(0))
+            if L_oo is not None:
+                L_oo_blk = L_oo[b0:b1].reshape(naux_blk * nocc, nocc)
+            else:
+                L_oo_blk = lib.dot(L_blk, orbo_F)
+        else:
+            if L_oo is not None:
+                L_oo_blk = L_oo[b0:b1].reshape(naux_blk * nocc, nocc)
+            else:
+                L_oo_blk = _ao2mo.nr_e2(
+                    eri1, orbo_F, (0, nocc, 0, nocc), aosym='s2', mosym='s1'
+                ).reshape(naux_blk * nocc, nocc)
+
+        buf1 = buf[:naux_blk * nocc]
+        for k in range(nset):
+            fdrv(ftrans, fmmm,
+                 buf1.ctypes.data_as(ctypes.c_void_p),
+                 eri1.ctypes.data_as(ctypes.c_void_p),
+                 Wx_F[k].ctypes.data_as(ctypes.c_void_p),
+                 ctypes.c_int(naux_blk), ctypes.c_int(nao),
+                 (ctypes.c_int * 4)(0, nocc, 0, nao),
+                 null, ctypes.c_int(0))
+            lib.dot(buf1.T, L_oo_blk, 1, k_top_tilde[k], 1)
+            if has_y:
+                Mx = lib.dot(buf1, orbo_F)
+                lib.dot(L_blk.T, Mx, 1, k_bot_tilde[k], 1)
+                if y_nonzero[k]:
+                    fdrv(ftrans, fmmm,
+                         buf1.ctypes.data_as(ctypes.c_void_p),
+                         eri1.ctypes.data_as(ctypes.c_void_p),
+                         Wy_F[k].ctypes.data_as(ctypes.c_void_p),
+                         ctypes.c_int(naux_blk), ctypes.c_int(nao),
+                         (ctypes.c_int * 4)(0, nocc, 0, nao),
+                         null, ctypes.c_int(0))
+                    lib.dot(buf1.T, L_oo_blk, 1, k_bot_tilde[k], 1)
+                    My = lib.dot(buf1, orbo_F)
+                    lib.dot(L_blk.T, My, 1, k_top_tilde[k], 1)
+        b0 = b1
+
+    vk_top = lib.einsum('xpj,pa->xja', k_top_tilde, orbv)
+    vk_bot = lib.einsum('xpj,pa->xja', k_bot_tilde, orbv) if has_y else None
+    if with_j:
+        vj = lib.unpack_tril(vj, 1).reshape(nset, nao, nao)
+    else:
+        vj = None
+    logger.timer(dfobj, 'df mo vj and vk', *t0)
+    return vj, vk_top, vk_bot
+
 def get_j(dfobj, dm, hermi=0, direct_scf_tol=1e-13):
     if hermi == 2:
         dm = numpy.asarray(dm)
