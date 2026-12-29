@@ -168,11 +168,13 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
     else:
         return excsum, -vmat
 
+    vtmp = numpy.empty((3,nao,nao))
     comp = (ao_deriv+1)*(ao_deriv+2)*(ao_deriv+3)//6
     ao_bytes_per_pt = (comp + ao_extra) * nao * 8
     partition_bytes_per_pt = (natm*natm*3 + natm*8) * 8
-    batch_size = max(1, int(max_memory*1e6 / max(partition_bytes_per_pt,
-                                                  ao_bytes_per_pt)))
+    batch_mem = max(0.0, max_memory - vtmp.nbytes / 1e6)
+    batch_size = max(1, int(batch_mem*1e6 / max(partition_bytes_per_pt,
+                                                ao_bytes_per_pt)))
 
     if xctype == 'LDA':
         for atm_id, coords, weight, weight1 \
@@ -185,14 +187,14 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             exc, vxc = ni.eval_xc_eff(xc_code, (rho_a,rho_b), 1, xctype=xctype)[:2]
             wv = weight * vxc[:,0]
 
-            vtmp = numpy.zeros((3,nao,nao))
+            vtmp.fill(0)
             aow = numint._scale_ao(ao[0], wv[0])
             rks_grad._d1_dot_(vtmp, mol, ao[1:4], aow, mask, ao_loc, True)
             vmat[0] += vtmp
             excsum += numpy.einsum('r,r,nxr->nx', exc, rho_a+rho_b, weight1)
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms[0]) * 2
 
-            vtmp = numpy.zeros((3,nao,nao))
+            vtmp.fill(0)
             aow = numint._scale_ao(ao[0], wv[1])
             rks_grad._d1_dot_(vtmp, mol, ao[1:4], aow, mask, ao_loc, True)
             vmat[1] += vtmp
@@ -211,13 +213,13 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             wv = weight * vxc
             wv[:,0] *= .5
 
-            vtmp = numpy.zeros((3,nao,nao))
+            vtmp.fill(0)
             rks_grad._gga_grad_sum_(vtmp, mol, ao, wv[0], mask, ao_loc)
             vmat[0] += vtmp
             excsum += numpy.einsum('r,r,nxr->nx', exc, rho_a[0]+rho_b[0], weight1)
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms[0]) * 2
 
-            vtmp = numpy.zeros((3,nao,nao))
+            vtmp.fill(0)
             rks_grad._gga_grad_sum_(vtmp, mol, ao, wv[1], mask, ao_loc)
             vmat[1] += vtmp
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms[1]) * 2
@@ -236,14 +238,14 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             wv[:,0] *= .5
             wv[:,4] *= .5
 
-            vtmp = numpy.zeros((3,nao,nao))
+            vtmp.fill(0)
             rks_grad._gga_grad_sum_(vtmp, mol, ao, wv[0], mask, ao_loc)
             rks_grad._tau_grad_dot_(vtmp, mol, ao, wv[0,4], mask, ao_loc, True)
             vmat[0] += vtmp
             excsum += numpy.einsum('r,r,nxr->nx', exc, rho_a[0]+rho_b[0], weight1)
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms[0]) * 2
 
-            vtmp = numpy.zeros((3,nao,nao))
+            vtmp.fill(0)
             rks_grad._gga_grad_sum_(vtmp, mol, ao, wv[1], mask, ao_loc)
             rks_grad._tau_grad_dot_(vtmp, mol, ao, wv[1,4], mask, ao_loc, True)
             vmat[1] += vtmp

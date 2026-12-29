@@ -57,7 +57,7 @@ def get_veff(ks_grad, mol=None, dm=None):
 
     ni1c = ni._to_numint1c()
     mem_now = lib.current_memory()[0]
-    max_memory = max(2000, ks_grad.max_memory*.9 - mem_now)
+    max_memory = max(0, ks_grad.max_memory*.9 - mem_now)
     if ks_grad.grid_response:
         exc, vxc = uks_grad.get_vxc_full_response(
             ni1c, mol, grids, mf.xc, dm_sb,

@@ -346,6 +346,7 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
 
     excsum = numpy.zeros((natm,3))
     vmat = numpy.zeros((3,nao,nao))
+    vtmp = numpy.empty((3,nao,nao))
 
     if xctype == 'LDA':
         ao_deriv = 1
@@ -356,8 +357,9 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
     comp = (ao_deriv+1)*(ao_deriv+2)*(ao_deriv+3)//6
     ao_bytes_per_pt = (comp + ao_extra) * nao * 8
     partition_bytes_per_pt = (natm*natm*3 + natm*8) * 8
-    batch_size = max(1, int(max_memory*1e6 / max(partition_bytes_per_pt,
-                                                  ao_bytes_per_pt)))
+    batch_mem = max(0.0, max_memory - vtmp.nbytes / 1e6)
+    batch_size = max(1, int(batch_mem*1e6 / max(partition_bytes_per_pt,
+                                                ao_bytes_per_pt)))
 
     if xctype == 'LDA':
         for atm_id, coords, weight, weight1 \
@@ -369,7 +371,7 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             exc, vxc = ni.eval_xc_eff(xc_code, rho, 1, xctype=xctype)[:2]
             wv = weight * vxc[0]
 
-            vtmp = numpy.zeros((3,nao,nao))
+            vtmp.fill(0)
             aow = numint._scale_ao(ao[0], wv)
             _d1_dot_(vtmp, mol, ao[1:4], aow, mask, ao_loc, True)
             vmat += vtmp
@@ -389,7 +391,7 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             wv = weight * vxc
             wv[0] *= .5
 
-            vtmp = numpy.zeros((3,nao,nao))
+            vtmp.fill(0)
             _gga_grad_sum_(vtmp, mol, ao, wv, mask, ao_loc)
             vmat += vtmp
 
@@ -409,7 +411,7 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             wv[0] *= .5
             wv[4] *= .5  # for the factor 1/2 in tau
 
-            vtmp = numpy.zeros((3,nao,nao))
+            vtmp.fill(0)
             _gga_grad_sum_(vtmp, mol, ao, wv, mask, ao_loc)
             _tau_grad_dot_(vtmp, mol, ao, wv[4], mask, ao_loc, True)
             vmat += vtmp

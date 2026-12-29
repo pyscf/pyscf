@@ -292,7 +292,7 @@ def tdrks_grad_elec(td_grad, x_y, singlet=True, atmlst=None,
     dmzoo+= reduce(numpy.dot, (orbv, dvv, orbv.T))
 
     mem_now = lib.current_memory()[0]
-    max_memory = max(2000, td_grad.max_memory*.9-mem_now)
+    max_memory = max(0, td_grad.max_memory*.9-mem_now)
 
 
     ni = mf._numint
