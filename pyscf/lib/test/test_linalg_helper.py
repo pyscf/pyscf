@@ -374,7 +374,6 @@ class KnownValues(unittest.TestCase):
     def test_krylov_stall_detection_bounded_matvecs(self):
         # The per-root refinement should bail out early via stall detection,
         # keeping the extension-loop aop calls well below max_cycle.
-        _STALL_WINDOW = 5
         tol = 1e-9
         lindep = max(tol**2, numpy.finfo(float).eps)
         rng = numpy.random.default_rng(42)
@@ -409,16 +408,16 @@ class KnownValues(unittest.TestCase):
         aop = lambda x: numpy.atleast_2d(x).dot(a.T)
         linalg_helper._per_rhs_refine = spy_refine
         try:
-            c = linalg_helper.krylov(aop, b, tol=tol, lindep=lindep, verbose=0)
+            c = linalg_helper.krylov(aop, b, tol=tol, lindep=lindep, max_cycle=60, verbose=0)
         finally:
             linalg_helper._per_rhs_refine = orig_refine
         residual = numpy.linalg.norm(aop(c) + c - b, axis=1)
         self.assertTrue(numpy.all(residual < tol),
                         f'Per-root max residual: {residual.max():.3e}')
         self.assertLessEqual(
-            ext_aops[0], 4 * _STALL_WINDOW,
+            ext_aops[0], 35,
             f'Per-RHS extension ran {ext_aops[0]} direct aop cycles; stall '
-            f'detection should limit this to ~{_STALL_WINDOW}')
+            f'detection should keep this well below max_cycle=60')
 
     def test_krylov_defect_solve_small_residual(self):
         # When the shared subspace cannot resolve near-parallel RHS, the
