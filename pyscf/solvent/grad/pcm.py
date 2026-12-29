@@ -148,6 +148,154 @@ def get_dD_dS(surface, dF, with_S=True, with_D=False):
 
     return dD, dS, dSii
 
+def _get_dSii(surface, dF):
+    '''Diagonal derivative of S w.r.t. switching function.'''
+    exponents  = surface['charge_exp']
+    switch_fun = surface['switch_fun']
+    dSii_dF = -exponents * (2.0/PI)**0.5 / switch_fun**2
+    return numpy.expand_dims(dSii_dF, axis=(1,2)) * dF
+
+def _dSdD_row_chunk(surface, p0, p1, with_D=False):
+    '''Compute rows [p0:p1] of dS (and optionally dD) without full N×N arrays.
+
+    Returns dS_chunk of shape (p1-p0, ngrids, 3) and optionally dD_chunk.
+    '''
+    grid_coords = surface['grid_coords']
+    exponents   = surface['charge_exp']
+    ngrids = grid_coords.shape[0]
+    blk = p1 - p0
+
+    xi_i = exponents[p0:p1, None]
+    xi_j = exponents[None, :]
+    xi_ij = xi_i * xi_j / (xi_i**2 + xi_j**2)**0.5
+
+    ri_rj = grid_coords[p0:p1, None, :] - grid_coords[None, :, :]
+    rij = numpy.linalg.norm(ri_rj, axis=-1)
+    xi_r_ij = xi_ij * rij
+
+    diag_local = numpy.arange(p0, min(p1, ngrids)) - p0
+    diag_global = numpy.arange(p0, min(p1, ngrids))
+    rij[diag_local, diag_global] = 1.0
+
+    dS_dr = -(erf(xi_r_ij) - 2.0*xi_r_ij/PI**0.5*numpy.exp(-xi_r_ij**2))/rij**2
+    dS_dr[diag_local, diag_global] = 0.0
+
+    drij = ri_rj / rij[:, :, None]
+    dS_chunk = dS_dr[:, :, None] * drij
+
+    dD_chunk = None
+    if with_D:
+        norm_vec = surface['norm_vec']
+        nj_rij = numpy.sum(ri_rj * norm_vec[None, :, :], axis=-1)
+        del ri_rj
+
+        dD_dri = (4.0*xi_r_ij**2 * xi_ij / PI**0.5
+                  * numpy.exp(-xi_r_ij**2) * nj_rij / rij**3)
+        dD_dri[diag_local, diag_global] = 0.0
+        del xi_ij, xi_r_ij
+
+        # Column-by-column to avoid (blk, N, 3) temporaries at peak
+        factor = 3.0 * dS_dr * nj_rij / (rij * rij)
+        dS_dr_over_rij = dS_dr / rij
+        del nj_rij, dS_dr, rij
+        dD_chunk = numpy.empty((blk, ngrids, 3))
+        for ix in range(3):
+            dD_chunk[:, :, ix] = (dD_dri * drij[:, :, ix]
+                                  + factor * drij[:, :, ix]
+                                  - dS_dr_over_rij * norm_vec[:, ix])
+        del dD_dri, factor, dS_dr_over_rij, drij
+    else:
+        del ri_rj, xi_ij, xi_r_ij, drij, dS_dr, rij
+
+    return dS_chunk, dD_chunk
+
+def _contract_dSdD_rows(surface, contractions_S, contractions_D,
+                        contractions_DT, gridslice, max_memory):
+    '''Compute dS/dD contractions row-by-row to avoid O(N^2) peak memory.
+
+    Each contraction in contractions_S and contractions_D is (a, b) for:
+        result[j,x] = 0.5*a[j]*sum_i dM[j,i,x]*b[i]
+                     - 0.5*b[j]*sum_i a[i]*dM[i,j,x]
+    summed per atom via gridslice.
+
+    Each contraction in contractions_DT is (a, b) for the -dD^T pattern:
+        result[j,x] = -0.5*a[j]*sum_i dD[i,j,x]*b[i]
+                     + 0.5*b[j]*sum_i a[i]*dD[j,i,x]
+    summed per atom.
+    '''
+    ngrids = surface['grid_coords'].shape[0]
+    with_D = len(contractions_D) > 0 or len(contractions_DT) > 0
+
+    if ngrids == 0:
+        n_S = len(contractions_S)
+        n_D = len(contractions_D)
+        n_DT = len(contractions_DT)
+        natm = len(gridslice)
+        z = numpy.zeros((natm, 3))
+        return [z.copy() for _ in range(n_S)], \
+               [z.copy() for _ in range(n_D)], \
+               [z.copy() for _ in range(n_DT)]
+
+    # Peak concurrent arrays in _dSdD_row_chunk, in units of chunk*ngrids*8:
+    #   without D: xi_ij(1) + ri_rj(3) + rij(1) + xi_r_ij(1) + dS_dr(1) +
+    #              drij(3) + dS_chunk(3) + expression temps(~2) = ~15
+    #   with D:    above plus nj_rij(1) + dD_dri(1) + factor(1) +
+    #              dS_dr_over_rij(1) + dD_chunk(3) + temps(~2) = ~20
+    _PEAK_ARRAYS_S = 15
+    _PEAK_ARRAYS_SD = 20
+    peak_arrays = _PEAK_ARRAYS_SD if with_D else _PEAK_ARRAYS_S
+    bytes_per_row = ngrids * 8 * peak_arrays
+    chunk_size = max(1, int(max(0, max_memory) * 1e6 / max(bytes_per_row, 1)))
+    chunk_size = min(chunk_size, ngrids)
+
+    n_S = len(contractions_S)
+    n_D = len(contractions_D)
+    n_DT = len(contractions_DT)
+    natm = len(gridslice)
+
+    row_S = [numpy.zeros((ngrids, 3)) for _ in range(n_S)]
+    col_S = [numpy.zeros((ngrids, 3)) for _ in range(n_S)]
+    row_D = [numpy.zeros((ngrids, 3)) for _ in range(n_D)]
+    col_D = [numpy.zeros((ngrids, 3)) for _ in range(n_D)]
+    row_DT = [numpy.zeros((ngrids, 3)) for _ in range(n_DT)]
+    col_DT = [numpy.zeros((ngrids, 3)) for _ in range(n_DT)]
+
+    for p0 in range(0, ngrids, chunk_size):
+        p1 = min(p0 + chunk_size, ngrids)
+        dS_chunk, dD_chunk = _dSdD_row_chunk(surface, p0, p1, with_D=with_D)
+
+        for k, (a, b) in enumerate(contractions_S):
+            Mb = numpy.einsum('ijx,j->ix', dS_chunk, b)
+            row_S[k][p0:p1] += a[p0:p1, None] * Mb
+            aM = numpy.einsum('i,ijx->jx', a[p0:p1], dS_chunk)
+            col_S[k] += aM * b[:, None]
+        del dS_chunk
+
+        for k, (a, b) in enumerate(contractions_D):
+            Mb = numpy.einsum('ijx,j->ix', dD_chunk, b)
+            row_D[k][p0:p1] += a[p0:p1, None] * Mb
+            aM = numpy.einsum('i,ijx->jx', a[p0:p1], dD_chunk)
+            col_D[k] += aM * b[:, None]
+
+        for k, (a, b) in enumerate(contractions_DT):
+            col_sum = numpy.einsum('j,jix->ix', b[p0:p1], dD_chunk)
+            col_DT[k] -= a[:, None] * col_sum
+            row_sum = numpy.einsum('jix,i->jx', dD_chunk, a)
+            row_DT[k][p0:p1] += b[p0:p1, None] * row_sum
+        del dD_chunk
+
+    def _sum_to_atoms(row_arr, col_arr, sign_col=-1):
+        de = 0.5 * row_arr + sign_col * 0.5 * col_arr
+        return numpy.asarray(
+            [numpy.sum(de[p0:p1], axis=0) for p0, p1 in gridslice])
+
+    results_S = [_sum_to_atoms(row_S[k], col_S[k]) for k in range(n_S)]
+    results_D = [_sum_to_atoms(row_D[k], col_D[k]) for k in range(n_D)]
+    results_DT = [_sum_to_atoms(col_DT[k], row_DT[k], sign_col=1)
+                  for k in range(n_DT)]
+
+    return results_S, results_D, results_DT
+
 def grad_nuc(pcmobj, dm, q_sym = None):
     mol = pcmobj.mol
     log = logger.new_logger(mol, mol.verbose)
@@ -269,132 +417,102 @@ def grad_solver(pcmobj, dm):
     vK_1 = numpy.linalg.solve(K.T, v_grids)
 
     dF, dA = get_dF_dA(pcmobj.surface, pcmobj.surface_discretization_method)
-
-    with_D = pcmobj.method.upper() in ['IEF-PCM', 'IEFPCM', 'SS(V)PE']
-    dD, dS, dSii = get_dD_dS(pcmobj.surface, dF, with_D=with_D, with_S=True)
+    dSii = _get_dSii(pcmobj.surface, dF)
+    dSii_t = dSii.transpose([2,0,1])
+    dA_t = dA.transpose([2,0,1])
 
     if pcmobj.method.upper() in ['IEF-PCM', 'IEFPCM', 'SS(V)PE']:
         DA = D*A
 
+    max_memory = pcmobj.max_memory - lib.current_memory()[0]
     epsilon = pcmobj.eps
 
-    #de_dF = v0 * -dSii_dF * q
-    #de += 0.5*numpy.einsum('i,inx->nx', de_dF, dF)
-    # dQ = v^T K^-1 (dR - dK K^-1 R) v
     de = numpy.zeros([pcmobj.mol.natm,3])
     if pcmobj.method.upper() in ['C-PCM', 'CPCM', 'COSMO']:
-        dS = dS.transpose([2,0,1])
-        dSii = dSii.transpose([2,0,1])
-
-        # dR = 0, dK = dS
-        de_dS  = 0.5*(vK_1 * dS.dot(q)).T # numpy.einsum('i,xij,j->ix', vK_1, dS, q)
-        de_dS -= 0.5*numpy.einsum('i,xij,j->jx', vK_1, dS, q)
-        de -= numpy.asarray([numpy.sum(de_dS[p0:p1], axis=0) for p0,p1, in gridslice])
-        de -= 0.5*numpy.einsum('i,xij->jx', vK_1*q, dSii) # 0.5*numpy.einsum('i,xij,i->jx', vK_1, dSii, q)
+        results_S, _, _ = _contract_dSdD_rows(
+            pcmobj.surface,
+            contractions_S=[(vK_1, q)],
+            contractions_D=[],
+            contractions_DT=[],
+            gridslice=gridslice,
+            max_memory=max_memory)
+        de -= results_S[0]
+        de -= 0.5*numpy.einsum('i,xij->jx', vK_1*q, dSii_t)
 
     elif pcmobj.method.upper() in ['IEF-PCM', 'IEFPCM']:
-        dD = dD.transpose([2,0,1])
-        dS = dS.transpose([2,0,1])
-        dSii = dSii.transpose([2,0,1])
-        dA = dA.transpose([2,0,1])
-
-        # dR = f_eps/(2*pi) * (dD*A + D*dA)
-        # dK = dS - f_eps/(2*pi) * (dD*A*S + D*dA*S + D*A*dS)
         f_epsilon = (epsilon - 1.0)/(epsilon + 1.0)
         fac = f_epsilon/(2.0*PI)
 
         Av = A*v_grids
-        de_dR  = 0.5*fac * numpy.einsum('i,xij,j->ix', vK_1, dD, Av)
-        de_dR -= 0.5*fac * numpy.einsum('i,xij,j->jx', vK_1, dD, Av)
-        de_dR  = numpy.asarray([numpy.sum(de_dR[p0:p1], axis=0) for p0,p1 in gridslice])
+        vK_1_DA = numpy.dot(vK_1, DA)
+        Sq = numpy.dot(S, q)
+        ASq = A * Sq
 
+        results_S, results_D, _ = _contract_dSdD_rows(
+            pcmobj.surface,
+            contractions_S=[(vK_1, q), (vK_1_DA, q)],
+            contractions_D=[(vK_1, Av), (vK_1, ASq)],
+            contractions_DT=[],
+            gridslice=gridslice,
+            max_memory=max_memory)
+
+        de_dR = fac * results_D[0]
         vK_1_D = vK_1.dot(D)
         vK_1_Dv = vK_1_D * v_grids
-        de_dR += 0.5*fac * numpy.einsum('j,xjn->nx', vK_1_Dv, dA)
+        de_dR += 0.5*fac * numpy.einsum('j,xjn->nx', vK_1_Dv, dA_t)
 
-        de_dS0  = 0.5*numpy.einsum('i,xij,j->ix', vK_1, dS, q)
-        de_dS0 -= 0.5*numpy.einsum('i,xij,j->jx', vK_1, dS, q)
-        de_dS0  = numpy.asarray([numpy.sum(de_dS0[p0:p1], axis=0) for p0,p1 in gridslice])
+        de_dS0 = results_S[0]
+        de_dS0 += 0.5*numpy.einsum('i,xin->nx', vK_1*q, dSii_t)
 
-        vK_1_q = vK_1 * q
-        de_dS0 += 0.5*numpy.einsum('i,xin->nx', vK_1_q, dSii)
+        de_dS1 = results_S[1]
+        de_dS1 += 0.5*numpy.einsum('j,xjn->nx', vK_1_DA*q, dSii_t)
 
-        vK_1_DA = numpy.dot(vK_1, DA)
-        de_dS1  = 0.5*numpy.einsum('i,xij,j->ix', vK_1_DA, dS, q)
-        de_dS1 -= 0.5*numpy.einsum('i,xij,j->jx', vK_1_DA, dS, q)
-        de_dS1  = numpy.asarray([numpy.sum(de_dS1[p0:p1], axis=0) for p0,p1 in gridslice])
-
-        vK_1_DAq = vK_1_DA*q
-        de_dS1 += 0.5*numpy.einsum('j,xjn->nx', vK_1_DAq, dSii)
-
-        Sq = numpy.dot(S,q)
-        ASq = A*Sq
-        de_dD  = 0.5*numpy.einsum('i,xij,j->ix', vK_1, dD, ASq)
-        de_dD -= 0.5*numpy.einsum('i,xij,j->jx', vK_1, dD, ASq)
-        de_dD  = numpy.asarray([numpy.sum(de_dD[p0:p1], axis=0) for p0,p1 in gridslice])
-
-        de_dA = 0.5*numpy.einsum('j,xjn->nx', vK_1_D*Sq, dA)
+        de_dD = results_D[1]
+        de_dA = 0.5*numpy.einsum('j,xjn->nx', vK_1_D*Sq, dA_t)
 
         de_dK = de_dS0 - fac * (de_dD + de_dA + de_dS1)
         de += de_dR - de_dK
 
     elif pcmobj.method.upper() in ['SS(V)PE']:
-        dD = dD.transpose([2,0,1])
-        dS = dS.transpose([2,0,1])
-        dSii = dSii.transpose([2,0,1])
-        dA = dA.transpose([2,0,1])
-
-        # dR = f_eps/(2*pi) * (dD*A + D*dA),
-        # dK = dS - f_eps/(4*pi) * (dD*A*S + D*dA*S + D*A*dS + dS*A*DT + S*dA*DT + S*A*dDT)
         f_epsilon = (epsilon - 1.0)/(epsilon + 1.0)
         fac_R = f_epsilon/(2.0*PI)
 
         Av = A*v_grids
-        de_dR  = 0.5*fac_R * numpy.einsum('i,xij,j->ix', vK_1, dD, Av)
-        de_dR -= 0.5*fac_R * numpy.einsum('i,xij,j->jx', vK_1, dD, Av)
-        de_dR  = numpy.asarray([numpy.sum(de_dR[p0:p1], axis=0) for p0,p1 in gridslice])
-
-        vK_1_D = vK_1.dot(D)
-        vK_1_Dv = vK_1_D * v_grids
-        de_dR += 0.5*fac_R * numpy.einsum('j,xjn->nx', vK_1_Dv, dA)
-
-        de_dS0  = 0.5*numpy.einsum('i,xij,j->ix', vK_1, dS, q)
-        de_dS0 -= 0.5*numpy.einsum('i,xij,j->jx', vK_1, dS, q)
-        de_dS0  = numpy.asarray([numpy.sum(de_dS0[p0:p1], axis=0) for p0,p1 in gridslice])
-
-        vK_1_q = vK_1 * q
-        de_dS0 += 0.5*numpy.einsum('i,xin->nx', vK_1_q, dSii)
-
         vK_1_DA = numpy.dot(vK_1, DA)
-        de_dS1  = 0.5*numpy.einsum('i,xij,j->ix', vK_1_DA, dS, q)
-        de_dS1 -= 0.5*numpy.einsum('i,xij,j->jx', vK_1_DA, dS, q)
-        de_dS1  = numpy.asarray([numpy.sum(de_dS1[p0:p1], axis=0) for p0,p1 in gridslice])
-        vK_1_DAq = vK_1_DA*q
-        de_dS1 += 0.5*numpy.einsum('j,xjn->nx', vK_1_DAq, dSii)
-
+        Sq = numpy.dot(S, q)
+        ASq = A * Sq
         DT_q = numpy.dot(D.T, q)
         ADT_q = A * DT_q
-        de_dS1_T  = 0.5*numpy.einsum('i,xij,j->ix', vK_1, dS, ADT_q)
-        de_dS1_T -= 0.5*numpy.einsum('i,xij,j->jx', vK_1, dS, ADT_q)
-        de_dS1_T  = numpy.asarray([numpy.sum(de_dS1_T[p0:p1], axis=0) for p0,p1 in gridslice])
-        vK_1_ADT_q = vK_1 * ADT_q
-        de_dS1_T += 0.5*numpy.einsum('j,xjn->nx', vK_1_ADT_q, dSii)
-
-        Sq = numpy.dot(S,q)
-        ASq = A*Sq
-        de_dD  = 0.5*numpy.einsum('i,xij,j->ix', vK_1, dD, ASq)
-        de_dD -= 0.5*numpy.einsum('i,xij,j->jx', vK_1, dD, ASq)
-        de_dD  = numpy.asarray([numpy.sum(de_dD[p0:p1], axis=0) for p0,p1 in gridslice])
-
         vK_1_S = numpy.dot(vK_1, S)
         vK_1_SA = vK_1_S * A
-        de_dD_T  = 0.5*numpy.einsum('i,xij,j->ix', vK_1_SA, -dD.transpose(0,2,1), q)
-        de_dD_T -= 0.5*numpy.einsum('i,xij,j->jx', vK_1_SA, -dD.transpose(0,2,1), q)
-        de_dD_T  = numpy.asarray([numpy.sum(de_dD_T[p0:p1], axis=0) for p0,p1 in gridslice])
 
-        de_dA = 0.5*numpy.einsum('j,xjn->nx', vK_1_D*Sq, dA)
+        results_S, results_D, results_DT = _contract_dSdD_rows(
+            pcmobj.surface,
+            contractions_S=[(vK_1, q), (vK_1_DA, q), (vK_1, ADT_q)],
+            contractions_D=[(vK_1, Av), (vK_1, ASq)],
+            contractions_DT=[(vK_1_SA, q)],
+            gridslice=gridslice,
+            max_memory=max_memory)
 
-        de_dA_T = 0.5*numpy.einsum('j,xjn->nx', vK_1_S*DT_q, dA)
+        de_dR = fac_R * results_D[0]
+        vK_1_D = vK_1.dot(D)
+        vK_1_Dv = vK_1_D * v_grids
+        de_dR += 0.5*fac_R * numpy.einsum('j,xjn->nx', vK_1_Dv, dA_t)
+
+        de_dS0 = results_S[0]
+        de_dS0 += 0.5*numpy.einsum('i,xin->nx', vK_1*q, dSii_t)
+
+        de_dS1 = results_S[1]
+        de_dS1 += 0.5*numpy.einsum('j,xjn->nx', vK_1_DA*q, dSii_t)
+
+        de_dS1_T = results_S[2]
+        de_dS1_T += 0.5*numpy.einsum('j,xjn->nx', vK_1*ADT_q, dSii_t)
+
+        de_dD = results_D[1]
+        de_dD_T = results_DT[0]
+
+        de_dA = 0.5*numpy.einsum('j,xjn->nx', vK_1_D*Sq, dA_t)
+        de_dA_T = 0.5*numpy.einsum('j,xjn->nx', vK_1_S*DT_q, dA_t)
 
         fac_K = f_epsilon/(4.0*PI)
         de_dK = de_dS0 - fac_K * (de_dD + de_dA + de_dS1 + de_dD_T + de_dA_T + de_dS1_T)

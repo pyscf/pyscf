@@ -45,7 +45,7 @@ def get_veff(ks_grad, mol=None, dm=None):
 
     ni = mf._numint
     mem_now = lib.current_memory()[0]
-    max_memory = max(2000, ks_grad.max_memory*.9-mem_now)
+    max_memory = max(0, ks_grad.max_memory*.9-mem_now)
     if ks_grad.grid_response:
         exc, vxc = get_vxc_full_response(ni, mol, grids, mf.xc, dm,
                                          max_memory=max_memory,
@@ -111,8 +111,9 @@ def get_vxc(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
 
     elif xctype == 'GGA':
         ao_deriv = 2
+        blk_mem = max_memory * (11./14)
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, blk_mem):
             rho_a = make_rho(0, ao[:4], mask, xctype)
             rho_b = make_rho(1, ao[:4], mask, xctype)
             vxc = ni.eval_xc_eff(xc_code, (rho_a,rho_b), 1, xctype=xctype)[1]
@@ -126,8 +127,9 @@ def get_vxc(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
 
     elif xctype == 'MGGA':
         ao_deriv = 2
+        blk_mem = max_memory * (11./14)
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, blk_mem):
             rho_a = make_rho(0, ao[:10], mask, xctype)
             rho_b = make_rho(1, ao[:10], mask, xctype)
             vxc = ni.eval_xc_eff(xc_code, (rho_a,rho_b), 1, xctype=xctype)[1]
@@ -150,15 +152,31 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
     xctype = ni._xc_type(xc_code)
     make_rho, nset, nao = ni._gen_rho_evaluator(mol, dms, hermi, False, grids)
     ao_loc = mol.ao_loc_nr()
-    aoslices = mol.aoslice_by_atom()
+    natm = mol.natm
 
-    excsum = 0
+    excsum = numpy.zeros((natm, 3))
     vmat = numpy.zeros((2,3,nao,nao))
+
     if xctype == 'LDA':
         ao_deriv = 1
-        for atm_id, (coords, weight, weight1) \
-                in enumerate(rks_grad.grids_response_cc(grids)):
-            sh0, sh1 = aoslices[atm_id][:2]
+        ao_extra = 1
+    elif xctype in ('GGA', 'MGGA'):
+        ao_deriv = 2
+        ao_extra = 4
+    elif xctype == 'NLC':
+        raise NotImplementedError('NLC')
+    else:
+        return excsum, -vmat
+
+    comp = (ao_deriv+1)*(ao_deriv+2)*(ao_deriv+3)//6
+    ao_bytes_per_pt = (comp + ao_extra) * nao * 8
+    partition_bytes_per_pt = (natm*natm*3 + natm*8) * 8
+    batch_size = max(1, int(max_memory*1e6 / max(partition_bytes_per_pt,
+                                                  ao_bytes_per_pt)))
+
+    if xctype == 'LDA':
+        for atm_id, coords, weight, weight1 \
+                in rks_grad._grids_response_cc_batched(grids, batch_size):
             mask = gen_grid.make_mask(mol, coords)
             ao = ni.eval_ao(mol, coords, deriv=ao_deriv, non0tab=mask,
                             cutoff=grids.cutoff)
@@ -179,12 +197,11 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             rks_grad._d1_dot_(vtmp, mol, ao[1:4], aow, mask, ao_loc, True)
             vmat[1] += vtmp
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms[1]) * 2
+            ao = None
 
     elif xctype == 'GGA':
-        ao_deriv = 2
-        for atm_id, (coords, weight, weight1) \
-                in enumerate(rks_grad.grids_response_cc(grids)):
-            sh0, sh1 = aoslices[atm_id][:2]
+        for atm_id, coords, weight, weight1 \
+                in rks_grad._grids_response_cc_batched(grids, batch_size):
             mask = gen_grid.make_mask(mol, coords)
             ao = ni.eval_ao(mol, coords, deriv=ao_deriv, non0tab=mask,
                             cutoff=grids.cutoff)
@@ -204,15 +221,11 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             rks_grad._gga_grad_sum_(vtmp, mol, ao, wv[1], mask, ao_loc)
             vmat[1] += vtmp
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms[1]) * 2
-
-    elif xctype == 'NLC':
-        raise NotImplementedError('NLC')
+            ao = None
 
     elif xctype == 'MGGA':
-        ao_deriv = 2
-        for atm_id, (coords, weight, weight1) \
-                in enumerate(rks_grad.grids_response_cc(grids)):
-            sh0, sh1 = aoslices[atm_id][:2]
+        for atm_id, coords, weight, weight1 \
+                in rks_grad._grids_response_cc_batched(grids, batch_size):
             mask = gen_grid.make_mask(mol, coords)
             ao = ni.eval_ao(mol, coords, deriv=ao_deriv, non0tab=mask,
                             cutoff=grids.cutoff)
@@ -235,6 +248,7 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             rks_grad._tau_grad_dot_(vtmp, mol, ao, wv[1,4], mask, ao_loc, True)
             vmat[1] += vtmp
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms[1]) * 2
+            ao = None
 
     # - sign because nabla_X = -nabla_x
     return excsum, -vmat

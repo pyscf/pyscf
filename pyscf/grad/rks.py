@@ -46,7 +46,7 @@ def get_veff(ks_grad, mol=None, dm=None):
     grids, nlcgrids = _initialize_grids(ks_grad)
 
     mem_now = lib.current_memory()[0]
-    max_memory = max(2000, ks_grad.max_memory*.9-mem_now)
+    max_memory = max(0, ks_grad.max_memory*.9-mem_now)
     if ks_grad.grid_response:
         exc, vxc = get_vxc_full_response(ni, mol, grids, mf.xc, dm,
                                          max_memory=max_memory,
@@ -148,8 +148,11 @@ def get_vxc(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
 
     elif xctype == 'GGA':
         ao_deriv = 2
+        # _make_dR_dao_w needs 3 extra (blksize, nao) work arrays beyond
+        # the 1 that block_loop budgets: (comp+1)/(comp+4) = 11/14
+        blk_mem = max_memory * (11./14)
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, blk_mem):
             for idm in range(nset):
                 rho = make_rho(idm, ao[:4], mask, xctype)
                 vxc = ni.eval_xc_eff(xc_code, rho, 1, xctype=xctype)[1]
@@ -159,8 +162,9 @@ def get_vxc(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
 
     elif xctype == 'MGGA':
         ao_deriv = 2
+        blk_mem = max_memory * (11./14)
         for ao, mask, weight, coords \
-                in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+                in ni.block_loop(mol, grids, nao, ao_deriv, blk_mem):
             for idm in range(nset):
                 rho = make_rho(idm, ao[:10], mask, xctype)
                 vxc = ni.eval_xc_eff(xc_code, rho, 1, xctype=xctype)[1]
@@ -198,9 +202,10 @@ def get_nlc_vxc(ni, mol, grids, xc_code, dm, relativity=0, hermi=1,
                           grids.coords, nlc_pars)[1]
     vv_vxc = xc_deriv.transform_vxc(rho, vxc, 'GGA', spin=0)
 
+    blk_mem = max_memory * (11./14)
     p1 = 0
     for ao, mask, weight, coords \
-            in ni.block_loop(mol, grids, nao, ao_deriv, max_memory):
+            in ni.block_loop(mol, grids, nao, ao_deriv, blk_mem):
         p0, p1 = p1, p1 + weight.size
         wv = vv_vxc[:,p0:p1] * weight
         wv[0] *= .5  # *.5 because vmat + vmat.T at the end
@@ -337,13 +342,26 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
     xctype = ni._xc_type(xc_code)
     make_rho, nset, nao = ni._gen_rho_evaluator(mol, dms, hermi, False, grids)
     ao_loc = mol.ao_loc_nr()
+    natm = mol.natm
 
-    excsum = numpy.zeros((mol.natm,3))
+    excsum = numpy.zeros((natm,3))
     vmat = numpy.zeros((3,nao,nao))
+
     if xctype == 'LDA':
         ao_deriv = 1
-        vtmp = numpy.empty((3,nao,nao))
-        for atm_id, (coords, weight, weight1) in enumerate(grids_response_cc(grids)):
+        ao_extra = 1
+    else:
+        ao_deriv = 2
+        ao_extra = 4
+    comp = (ao_deriv+1)*(ao_deriv+2)*(ao_deriv+3)//6
+    ao_bytes_per_pt = (comp + ao_extra) * nao * 8
+    partition_bytes_per_pt = (natm*natm*3 + natm*8) * 8
+    batch_size = max(1, int(max_memory*1e6 / max(partition_bytes_per_pt,
+                                                  ao_bytes_per_pt)))
+
+    if xctype == 'LDA':
+        for atm_id, coords, weight, weight1 \
+                in _grids_response_cc_batched(grids, batch_size):
             mask = gen_grid.make_mask(mol, coords)
             ao = ni.eval_ao(mol, coords, deriv=ao_deriv, non0tab=mask,
                             cutoff=grids.cutoff)
@@ -356,15 +374,13 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             _d1_dot_(vtmp, mol, ao[1:4], aow, mask, ao_loc, True)
             vmat += vtmp
 
-            # response of weights
             excsum += numpy.einsum('r,r,nxr->nx', exc, rho, weight1)
-            # response of grids coordinates
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms) * 2
-            rho = vxc = aow = None
+            ao = rho = vxc = aow = None
 
     elif xctype == 'GGA':
-        ao_deriv = 2
-        for atm_id, (coords, weight, weight1) in enumerate(grids_response_cc(grids)):
+        for atm_id, coords, weight, weight1 \
+                in _grids_response_cc_batched(grids, batch_size):
             mask = gen_grid.make_mask(mol, coords)
             ao = ni.eval_ao(mol, coords, deriv=ao_deriv, non0tab=mask,
                             cutoff=grids.cutoff)
@@ -377,15 +393,13 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             _gga_grad_sum_(vtmp, mol, ao, wv, mask, ao_loc)
             vmat += vtmp
 
-            # response of weights
             excsum += numpy.einsum('r,r,nxr->nx', exc, rho[0], weight1)
-            # response of grids coordinates
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms) * 2
-            rho = vxc = wv = None
+            ao = rho = vxc = wv = None
 
     elif xctype == 'MGGA':
-        ao_deriv = 2
-        for atm_id, (coords, weight, weight1) in enumerate(grids_response_cc(grids)):
+        for atm_id, coords, weight, weight1 \
+                in _grids_response_cc_batched(grids, batch_size):
             mask = gen_grid.make_mask(mol, coords)
             ao = ni.eval_ao(mol, coords, deriv=ao_deriv, non0tab=mask,
                             cutoff=grids.cutoff)
@@ -400,11 +414,9 @@ def get_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=1,
             _tau_grad_dot_(vtmp, mol, ao, wv[4], mask, ao_loc, True)
             vmat += vtmp
 
-            # response of weights
             excsum += numpy.einsum('r,r,nxr->nx', exc, rho[0], weight1)
-            # response of grids coordinates
             excsum[atm_id] += numpy.einsum('xij,ji->x', vtmp, dms) * 2
-            rho = vxc = wv = None
+            ao = rho = vxc = wv = None
 
     # - sign because nabla_X = -nabla_x
     return excsum, -vmat
@@ -485,7 +497,7 @@ def _grid_response_reciprocal(x):
 
 
 # JCP 98, 5612 (1993); DOI:10.1063/1.464906
-def grids_response_becke(grids):
+def _grids_response_becke_batched(grids, batch_size=None):
     mol = grids.mol
     atom_grids_tab = grids.gen_atomic_grids(mol, grids.atom_grid,
                                             grids.radi_method,
@@ -609,13 +621,20 @@ def grids_response_becke(grids):
     for ia in range(natm):
         coords, vol = atom_grids_tab[mol.atom_symbol(ia)]
         coords = coords + atm_coords[ia]
-        pbecke, dpbecke = gen_grid_partition(coords, ia)
-        z = _grid_response_reciprocal(pbecke.sum(axis=0))
-        w1 = dpbecke[:,ia] * z
-        w1 -= pbecke[ia] * z**2 * dpbecke.sum(axis=1)
-        w1 *= vol
-        w0 = vol * pbecke[ia] * z
-        yield coords, w0, w1
+        ngrids = coords.shape[0]
+        blk = batch_size if batch_size is not None else ngrids
+        blk = max(1, min(blk, ngrids))
+        for i0 in range(0, ngrids, blk):
+            i1 = min(i0 + blk, ngrids)
+            c, v = coords[i0:i1], vol[i0:i1]
+            pbecke, dpbecke = gen_grid_partition(c, ia)
+            z = _grid_response_reciprocal(pbecke.sum(axis=0))
+            w1 = dpbecke[:,ia] * z
+            w1 -= pbecke[ia] * z**2 * dpbecke.sum(axis=1)
+            w1 *= v
+            w0 = v * pbecke[ia] * z
+            dpbecke = pbecke = z = None
+            yield ia, c, w0, w1
 
 
 def _get_lko_partition_functions(mol, ia, radii_adjust, atomic_radii):
@@ -706,16 +725,31 @@ def get_dw_partition_sorted(mol, ialist, coords, weights,
     return weights1
 
 
-def grids_response_lko(grids):
+def _grids_response_lko_batched(grids, batch_size=None):
     mol = grids.mol
     atom_grids_tab = grids.gen_atomic_grids(mol, grids.atom_grid,
                                             grids.radi_method,
                                             grids.level, grids.prune)
     for ia in range(mol.natm):
-        coord, weight, weight1 = get_dw_partition(mol, ia, atom_grids_tab,
-                                                  grids.radii_adjust,
-                                                  grids.atomic_radii)
-        yield coord, weight, weight1.transpose(1,0,2)
+        gen_grid_partition, gen_grid_deriv, atm_coords = _get_lko_partition_functions(
+            mol, ia, grids.radii_adjust, grids.atomic_radii)
+        coords, vol = atom_grids_tab[mol.atom_symbol(ia)]
+        coords = coords + atm_coords[ia]
+        ngrids = coords.shape[0]
+        blk = batch_size if batch_size is not None else ngrids
+        blk = max(1, min(blk, ngrids))
+        for i0 in range(0, ngrids, blk):
+            i1 = min(i0 + blk, ngrids)
+            c, v = coords[i0:i1], vol[i0:i1]
+            pbecke = gen_grid_partition(c)
+            invsum = _grid_response_reciprocal(pbecke.sum(axis=0))
+            w0 = v * pbecke[ia] * invsum
+            dbecke = -pbecke * w0 * invsum
+            dbecke[ia, :] += w0
+            dbecke = numpy.ascontiguousarray(dbecke)
+            w1 = gen_grid_deriv(c, dbecke).transpose(1, 0, 2)
+            pbecke = dbecke = invsum = None
+            yield ia, c, w0, w1
 
 
 def grids_noresponse_cc(grids):
@@ -734,13 +768,25 @@ def grids_noresponse_cc(grids):
         yield coords_all[ia], weights_all[ia]
 
 
+def grids_response_becke(grids):
+    for atm_id, coord, weight, weight1 in _grids_response_becke_batched(grids):
+        yield coord, weight, weight1
+
+def grids_response_lko(grids):
+    for atm_id, coord, weight, weight1 in _grids_response_lko_batched(grids):
+        yield coord, weight, weight1
+
 def grids_response_cc(grids):
     if grids.becke_scheme == gen_grid.becke_lko:
-        gr_fn = grids_response_lko
+        yield from grids_response_lko(grids)
     else:
-        gr_fn = grids_response_becke
-    for coord, weight, weight1 in gr_fn(grids):
-        yield coord, weight, weight1
+        yield from grids_response_becke(grids)
+
+def _grids_response_cc_batched(grids, batch_size):
+    if grids.becke_scheme == gen_grid.becke_lko:
+        yield from _grids_response_lko_batched(grids, batch_size)
+    else:
+        yield from _grids_response_becke_batched(grids, batch_size)
 
 
 class Gradients(rhf_grad.Gradients):

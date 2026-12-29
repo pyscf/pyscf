@@ -349,6 +349,204 @@ class KnownValues(unittest.TestCase):
 
         assert numpy.max(numpy.abs(test_gradient - ref_gradient)) < 1e-6
 
+    def test_chunked_dSdD_vs_full(self):
+        '''Verify chunked row-by-row contractions match full-matrix get_dD_dS.'''
+        cm = pcm.PCM(mol)
+        cm.lebedev_order = 3
+        cm.method = 'IEF-PCM'
+        cm.eps = epsilon
+        cm.build()
+
+        mf = scf.RHF(mol).PCM(cm)
+        mf.verbose = 0
+        mf.conv_tol = 1e-12
+        mf.kernel()
+        cm._get_vind(mf.make_rdm1())
+
+        dF, dA = pcm_grad.get_dF_dA(cm.surface)
+        dD_full, dS_full, dSii_full = pcm_grad.get_dD_dS(
+            cm.surface, dF, with_S=True, with_D=True)
+
+        gridslice = cm.surface['gslice_by_atom']
+        q = cm._intermediates['q']
+        v_grids = cm._intermediates['v_grids']
+        A = cm._intermediates['A']
+        K = cm._intermediates['K']
+        vK_1 = numpy.linalg.solve(K.T, v_grids)
+
+        dS_t = dS_full.transpose([2,0,1])
+        dD_t = dD_full.transpose([2,0,1])
+        ref_S = 0.5*(vK_1 * dS_t.dot(q)).T
+        ref_S -= 0.5*numpy.einsum('i,xij,j->jx', vK_1, dS_t, q)
+        ref_S = numpy.asarray(
+            [numpy.sum(ref_S[p0:p1], axis=0) for p0, p1 in gridslice])
+
+        Av = A * v_grids
+        ref_D = 0.5*numpy.einsum('i,xij,j->ix', vK_1, dD_t, Av)
+        ref_D -= 0.5*numpy.einsum('i,xij,j->jx', vK_1, dD_t, Av)
+        ref_D = numpy.asarray(
+            [numpy.sum(ref_D[p0:p1], axis=0) for p0, p1 in gridslice])
+
+        results_S, results_D, _ = pcm_grad._contract_dSdD_rows(
+            cm.surface,
+            contractions_S=[(vK_1, q)],
+            contractions_D=[(vK_1, Av)],
+            contractions_DT=[],
+            gridslice=gridslice,
+            max_memory=0.5)
+
+        self.assertLess(numpy.linalg.norm(results_S[0] - ref_S), 1e-12)
+        self.assertLess(numpy.linalg.norm(results_D[0] - ref_D), 1e-12)
+
+    def test_grad_solver_low_memory(self):
+        '''Verify grad_solver produces correct results with tiny max_memory.'''
+        for method in ['C-PCM', 'IEF-PCM', 'SS(V)PE']:
+            cm = pcm.PCM(mol)
+            cm.lebedev_order = 3
+            cm.method = method
+            cm.eps = epsilon
+            cm.verbose = 0
+            cm.build()
+
+            mf = scf.RHF(mol).PCM(cm)
+            mf.verbose = 0
+            mf.conv_tol = 1e-12
+            mf.kernel()
+            dm = mf.make_rdm1()
+
+            cm.max_memory = 100000
+            ref = pcm_grad.grad_solver(cm, dm)
+
+            cm.max_memory = 0.1
+            low = pcm_grad.grad_solver(cm, dm)
+
+            self.assertLess(numpy.linalg.norm(ref - low), 1e-12,
+                            msg=f'{method} grad mismatch with low memory')
+
+    def test_rks_grad_low_memory(self):
+        '''Verify RKS gradient is unaffected by small max_memory.'''
+        from pyscf import dft
+        mol_h2o = gto.M(atom='O 0 0 0; H 0 -0.757 0.587; H 0 0.757 0.587',
+                        basis='sto-3g', verbose=0)
+        mf = dft.RKS(mol_h2o)
+        mf.xc = 'pbe'
+        mf.conv_tol = 1e-12
+        mf.kernel()
+        ref = mf.nuc_grad_method().kernel()
+
+        mf2 = dft.RKS(mol_h2o)
+        mf2.xc = 'pbe'
+        mf2.conv_tol = 1e-12
+        mf2.kernel()
+        g2 = mf2.nuc_grad_method()
+        g2.max_memory = 50
+        low = g2.kernel()
+
+        self.assertLess(numpy.linalg.norm(ref - low), 1e-10,
+                        msg='RKS-PBE gradient changed with low max_memory')
+
+    def test_empty_surface(self):
+        '''ngrids == 0 returns zeros without error.'''
+        results_S, results_D, results_DT = pcm_grad._contract_dSdD_rows(
+            {'grid_coords': numpy.zeros((0, 3)), 'charge_exp': numpy.zeros(0)},
+            contractions_S=[(numpy.zeros(0), numpy.zeros(0))],
+            contractions_D=[(numpy.zeros(0), numpy.zeros(0))],
+            contractions_DT=[],
+            gridslice=[[0,0], [0,0]],
+            max_memory=1.0)
+        self.assertEqual(results_S[0].shape, (2, 3))
+        self.assertTrue(numpy.allclose(results_S[0], 0))
+        self.assertTrue(numpy.allclose(results_D[0], 0))
+
+    def test_contract_dSdD_peak_memory(self):
+        '''tracemalloc: peak memory stays within budget with uneven final chunk.'''
+        import tracemalloc
+        mol_t = gto.M(atom='O 0 0 0.117; H -0.757 0 -0.470; H 0.757 0 -0.470',
+                      basis='sto3g', verbose=0)
+        cm = pcm.PCM(mol_t)
+        cm.lebedev_order = 17
+        cm.method = 'IEF-PCM'
+        cm.eps = epsilon
+        cm.build()
+
+        mf = scf.RHF(mol_t).PCM(cm)
+        mf.verbose = 0
+        mf.conv_tol = 1e-12
+        mf.kernel()
+        cm._get_vind(mf.make_rdm1())
+
+        surface = cm.surface
+        ngrids = surface['grid_coords'].shape[0]
+        gridslice = surface['gslice_by_atom']
+        q = cm._intermediates['q']
+        v_grids = cm._intermediates['v_grids']
+        A = cm._intermediates['A']
+        K = cm._intermediates['K']
+        vK_1 = numpy.linalg.solve(K.T, v_grids)
+        Av = A * v_grids
+
+        max_memory_mb = 0.3
+        # Verify uneven final chunk: chunk_size should not divide ngrids evenly
+        peak_arrays = 20
+        chunk_size = max(1, int(max_memory_mb * 1e6 / (ngrids * 8 * peak_arrays)))
+        self.assertGreater(ngrids % chunk_size, 0,
+                           msg=f'ngrids={ngrids} chunk={chunk_size}: need uneven final chunk')
+
+        tracemalloc.start()
+        results_S, results_D, _ = pcm_grad._contract_dSdD_rows(
+            surface,
+            contractions_S=[(vK_1, q)],
+            contractions_D=[(vK_1, Av)],
+            contractions_DT=[],
+            gridslice=gridslice,
+            max_memory=max_memory_mb)
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+
+        # Verify correctness
+        ref_S, ref_D, _ = pcm_grad._contract_dSdD_rows(
+            surface,
+            contractions_S=[(vK_1, q)],
+            contractions_D=[(vK_1, Av)],
+            contractions_DT=[],
+            gridslice=gridslice,
+            max_memory=100000)
+        self.assertLess(numpy.linalg.norm(results_S[0] - ref_S[0]), 1e-12)
+        self.assertLess(numpy.linalg.norm(results_D[0] - ref_D[0]), 1e-12)
+
+        # Peak memory: chunk allocation + accumulator arrays + Python overhead
+        accum_bytes = 4 * ngrids * 3 * 8
+        budget = max_memory_mb * 1e6 + accum_bytes + 200_000
+        self.assertLess(peak, budget,
+                        msg=f'Peak {peak/1e6:.3f} MB > budget {budget/1e6:.3f} MB '
+                            f'(ngrids={ngrids}, chunk={chunk_size})')
+
+    def test_rks_grid_response_low_memory(self):
+        '''get_vxc_full_response output matches with low max_memory.'''
+        from pyscf import dft
+        mol_t = gto.M(atom='O 0 0 0; H 0 -0.757 0.587; H 0 0.757 0.587',
+                      basis='sto-3g', verbose=0)
+        mf = dft.RKS(mol_t)
+        mf.xc = 'pbe'
+        mf.conv_tol = 1e-12
+        mf.kernel()
+
+        g = mf.nuc_grad_method()
+        g.grid_response = True
+        ref = g.kernel()
+
+        mf2 = dft.RKS(mol_t)
+        mf2.xc = 'pbe'
+        mf2.conv_tol = 1e-12
+        mf2.kernel()
+        g2 = mf2.nuc_grad_method()
+        g2.grid_response = True
+        g2.max_memory = 0.5
+        low = g2.kernel()
+
+        self.assertLess(numpy.linalg.norm(ref - low), 1e-10,
+                        msg='RKS-PBE grid_response gradient changed with low max_memory')
+
 if __name__ == "__main__":
     print("Full Tests for Gradient of PCMs")
     unittest.main()
