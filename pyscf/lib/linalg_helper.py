@@ -1476,7 +1476,8 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
     own Krylov subspace that reuses the shared subspace (warm start).  All
     active RHS share a single batched matvec per cycle, so the extra matvec
     cost is small.  Each root is refined to ``tol``; RHS that stall are
-    re-solved by a fresh single-RHS Krylov solve.
+    re-solved by a fresh single-RHS Krylov solve seeded from the best
+    solution found during refinement.
 
     Args:
         xs, ax, innerprod : shared Krylov subspace from a multi-root solve
@@ -1492,9 +1493,12 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
     Returns:
         x : (nroots, ndim) refined solution.
     '''
+    _STALL_WINDOW = 5
     log = logger.new_logger(verbose=verbose)
     nroots, ndim = _b.shape
     nd = len(xs)
+    stalled_early = numpy.zeros(nroots, dtype=bool)
+    saved_dir1 = [None] * nroots
     dtype = _b.dtype
     x_accum = numpy.empty((nroots, ndim), dtype=dtype)
 
@@ -1516,14 +1520,24 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
     ext_X = [[] for _ in range(nroots)]
     ext_AX = [[] for _ in range(nroots)]
 
+    best_rnorm = numpy.full(nroots, numpy.inf)
+    best_xk = x_accum.copy()
+    best_rk = res.copy()
+    anchor_rnorm = numpy.full(nroots, numpy.inf)
+    cycles_since_halving = numpy.zeros(nroots, dtype=int)
+    converged = numpy.zeros(nroots, dtype=bool)
+
     active = [True] * nroots
     dir1 = [[] for _ in range(nroots)]
     for k in range(nroots):
         rk = res[k]
         rnorm = abs(dot(rk.conj(), rk).real) ** .5
+        best_rnorm[k] = rnorm
+        anchor_rnorm[k] = rnorm
         if rnorm < tol:
             # this RHS is already solved within tol by the shared subspace
             active[k] = False
+            converged[k] = True
             continue
         # initial trial direction: residual orthogonalized vs shared subspace.
         # Its linear dependency is measured relative to the residual.
@@ -1610,18 +1624,153 @@ def _per_rhs_refine(aop, _b, xs, ax, innerprod, c, g, tol, lindep,
                        k, cycle, rnorm)
             if rnorm < tol:
                 x_accum[k] = xk
+                converged[k] = True
                 active[k] = False
+            else:
+                if rnorm < best_rnorm[k]:
+                    best_rnorm[k] = rnorm
+                    best_xk[k] = xk
+                    best_rk[k] = rk
+                if rnorm < 0.5 * anchor_rnorm[k]:
+                    anchor_rnorm[k] = rnorm
+                    cycles_since_halving[k] = 0
+                else:
+                    cycles_since_halving[k] += 1
+                if cycles_since_halving[k] >= _STALL_WINDOW:
+                    log.debug('krylov fallback for rhs %d stalled at |r| = %g '
+                              'after %d extensions', k, best_rnorm[k],
+                              len(ext_X[k]))
+                    stalled_early[k] = True
+                    saved_dir1[k] = list(new_dir1[k])
+                    active[k] = False
         dir1 = new_dir1
 
-    # stalled RHS: fresh single-RHS solve
+    # stalled / exhausted RHS: solve the normalized defect equation seeded
+    # from the best solution found during refinement.  The residual is scaled
+    # to unit norm (like the main krylov restart) so that lindep does not
+    # suppress a small but above-tol initial vector.  If the defect solve
+    # does not reach tol (verified by a true-residual check), fall back to
+    # a fresh unseeded krylov.
     for k in range(nroots):
-        if active[k]:
-            log.debug('krylov fallback for rhs %d not converged. Restart a fresh krylov solver', k)
-            x_single = krylov(aop, _b[k:k+1], x0=None, tol=tol,
-                              max_cycle=max_cycle, dot=dot, lindep=lindep,
-                              hermi=hermi, max_memory=max_memory,
-                              verbose=verbose, restart=restart, _scale=scale)
-            x_accum[k] = x_single[0]
+        if not converged[k]:
+            rnorm_best = best_rnorm[k]
+            log.debug('krylov fallback for rhs %d not converged (best |r| = %g). '
+                      'Restart a fresh krylov solver', k, rnorm_best)
+            if rnorm_best <= tol or rnorm_best == 0:
+                x_accum[k] = best_xk[k]
+                continue
+
+            x_winner = best_xk[k]
+            rnorm_winner = rnorm_best
+
+            try:
+                r_hat = best_rk[k] / rnorm_best
+                dx = krylov(aop, r_hat[None], x0=None,
+                            tol=tol / rnorm_best,
+                            max_cycle=max_cycle, dot=dot, lindep=lindep,
+                            hermi=hermi, max_memory=max_memory,
+                            verbose=verbose, restart=restart,
+                            _scale=scale * rnorm_best)
+                x_cand = best_xk[k] + rnorm_best * dx[0]
+                r_cand = _b[k] - x_cand - aop(x_cand[None])[0]
+                rnorm_cand = abs(dot(r_cand.conj(), r_cand).real) ** .5
+                if rnorm_cand < tol:
+                    x_accum[k] = x_cand
+                    continue
+                if rnorm_cand < rnorm_winner:
+                    x_winner = x_cand
+                    rnorm_winner = rnorm_cand
+            except (numpy.linalg.LinAlgError, RuntimeError):
+                pass
+
+            log.debug('krylov defect solve for rhs %d did not reach tol; '
+                      'retrying without warm start', k)
+            cold_exc = None
+            try:
+                x_single = krylov(aop, _b[k:k+1], x0=None, tol=tol,
+                                  max_cycle=max_cycle, dot=dot, lindep=lindep,
+                                  hermi=hermi, max_memory=max_memory,
+                                  verbose=verbose, restart=restart,
+                                  _scale=scale)
+                r_cold = _b[k] - x_single[0] - aop(x_single[0:1])[0]
+                rnorm_cold = abs(dot(r_cold.conj(), r_cold).real) ** .5
+                if rnorm_cold < tol:
+                    x_accum[k] = x_single[0]
+                    continue
+                if rnorm_cold < rnorm_winner:
+                    x_winner = x_single[0]
+                    rnorm_winner = rnorm_cold
+            except (numpy.linalg.LinAlgError, RuntimeError) as exc:
+                cold_exc = exc
+
+            resumed_converged = False
+            if stalled_early[k] and saved_dir1[k]:
+                remaining = max_cycle - len(ext_X[k])
+                if remaining > 0:
+                    log.debug('krylov resuming per-RHS extension for rhs %d '
+                              '(%d cycles remaining)', k, remaining)
+                    cur_dir1 = saved_dir1[k]
+                    for _cyc in range(remaining):
+                        if not cur_dir1:
+                            break
+                        X_r = numpy.array(cur_dir1, dtype=dtype)
+                        AX_r = aop(X_r)
+                        new_dir1_k = []
+                        for idx in range(len(cur_dir1)):
+                            x1 = X_r[idx]
+                            a1 = AX_r[idx]
+                            ext_X[k].append(x1)
+                            ext_AX[k].append(a1)
+                            Xe = numpy.array(ext_X[k], dtype=dtype)
+                            AXe = numpy.array(ext_AX[k], dtype=dtype)
+                            ipe = numpy.asarray(
+                                [abs(dot(x.conj(), x).real) for x in ext_X[k]])
+                            nsq_a1 = abs(dot(a1.conj(), a1).real)
+                            x_new = a1 - ((Xs.conj() @ a1) / ip) @ Xs \
+                                       - ((Xe.conj() @ a1) / ipe) @ Xe
+                            nsq = abs(dot(x_new.conj(), x_new).real)
+                            if nsq > lindep * nsq_a1:
+                                x_new /= nsq ** .5
+                                new_dir1_k.append(x_new)
+                        Xe = numpy.array(ext_X[k], dtype=dtype)
+                        AXe = numpy.array(ext_AX[k], dtype=dtype)
+                        ne = len(ext_X[k])
+                        nd_k = nd + ne
+                        h_k = numpy.empty((nd_k, nd_k), dtype=dtype)
+                        h_k[:nd,:nd] = hs
+                        h_k[:nd,nd:] = Xs.conj() @ (Xe + AXe).T
+                        h_k[nd:,:nd] = Xe.conj() @ (Xs + AXs).T
+                        h_k[nd:,nd:] = Xe.conj() @ (Xe + AXe).T
+                        g_k = numpy.empty(nd_k, dtype=dtype)
+                        g_k[:nd] = g[:,k]
+                        g_k[nd:] = Xe.conj() @ _b[k]
+                        s_k = numpy.empty((nd_k, nd_k), dtype=dtype)
+                        s_k[:nd,:nd] = ss
+                        s_k[:nd,nd:] = Xs.conj() @ Xe.T
+                        s_k[nd:,:nd] = s_k[:nd,nd:].conj().T
+                        s_k[nd:,nd:] = Xe.conj() @ Xe.T
+                        try:
+                            ck = _solve_lindep(h_k, s_k, g_k, lindep)
+                        except numpy.linalg.LinAlgError:
+                            cur_dir1 = new_dir1_k
+                            continue
+                        xk = ck[:nd] @ Xs + ck[nd:] @ Xe
+                        rk = _b[k] - xk - (ck[:nd] @ AXs + ck[nd:] @ AXe)
+                        rnorm = abs(dot(rk.conj(), rk).real) ** .5
+                        log.debug1('krylov resumed fallback rhs %d, '
+                                   'cycle %d, |r| = %g', k, _cyc, rnorm)
+                        if rnorm < tol:
+                            x_winner = xk
+                            resumed_converged = True
+                            break
+                        if rnorm < rnorm_winner:
+                            rnorm_winner = rnorm
+                            x_winner = xk
+                        cur_dir1 = new_dir1_k
+
+            if not resumed_converged and cold_exc is not None:
+                raise cold_exc
+            x_accum[k] = x_winner
     return x_accum
 
 
