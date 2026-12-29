@@ -208,7 +208,7 @@ def get_nlc_vxc(ni, mol, grids, xc_code, dm, relativity=0, hermi=1,
 
     exc = None
     # - sign because nabla_X = -nabla_x
-    return exc, -vmat
+    return exc, -fac * vmat
 
 def _make_dR_dao_w(ao, wv):
     #:aow = numpy.einsum('npi,p->npi', ao[1:4], wv[0])
@@ -476,7 +476,7 @@ def get_nlc_vxc_full_response(ni, mol, grids, xc_code, dms, relativity=0, hermi=
         excsum[atm_id] += 2 * numpy.einsum('xij,ji->x', vtmp, dms)
         excsum[atm_id] += numpy.einsum('r,rx->x', rho[0]*weight, egrad)
     # - sign because nabla_X = -nabla_x
-    return excsum, -vmat
+    return fac * excsum, -fac * vmat
 
 
 def _grid_response_reciprocal(x):
