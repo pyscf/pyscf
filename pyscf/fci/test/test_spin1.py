@@ -204,6 +204,40 @@ class KnownValues(unittest.TestCase):
         h = fci.direct_spin1.pspace(h1e, g2e, norb, nelec)[1]
         self.assertAlmostEqual(abs(h-h.T).max(), 0, 12)
 
+    def test_pspace_large_orbital_space(self):
+        # 6 orbitals embedded in 66 orbitals. The other orbitals are too high to
+        # enter pspace. The reference comes from the C code, which pspace does
+        # not call for 64 or more orbitals.
+        rng = numpy.random.default_rng(3511)
+        h1 = rng.random((6,6))  # non-hermitian
+        eri = rng.random((6,6,6,6))
+        eri = eri + eri.transpose(2,3,0,1)
+        norb = 66
+        orbs = [0, 1, 62, 63, 64, 65]
+        h1_large = numpy.eye(norb) * 1e3
+        h1_large[numpy.ix_(orbs, orbs)] = h1
+        eri_large = numpy.zeros((norb,norb,norb,norb))
+        eri_large[numpy.ix_(orbs, orbs, orbs, orbs)] = eri
+        for nelec in ((3, 1), (1, 3)):
+            ref = fci.direct_spin1.pspace(h1, eri, 6, nelec)[1]
+            addr, h = fci.direct_spin1.pspace(h1_large, eri_large, norb, nelec, np=len(ref))
+            idx = addr.argsort()
+            self.assertAlmostEqual(abs(h[idx[:,None],idx] - ref).max(), 0, 12, nelec)
+
+    def test_small_system_large_orbital_space(self):
+        # Systems smaller than pspace_size are diagonalized exactly. Davidson
+        # iterations miss this ground state, because its two orbitals are not
+        # coupled to the initial guess.
+        for norb in (63, 64):
+            h1 = numpy.diag(numpy.arange(norb) * .1)
+            h1[-2,-3] = h1[-3,-2] = -10
+            eri = numpy.zeros((norb*(norb+1)//2,)*2)
+            ref = numpy.linalg.eigvalsh(h1)
+            for nroots in (1, 3):
+                e = fci.direct_spin1.kernel(h1, eri, norb, (1, 0), nroots=nroots)[0]
+                self.assertAlmostEqual(abs(e - ref[:nroots]).max(), 0, 9,
+                                       f'norb={norb}, nroots={nroots}')
+
     def test_many_roots(self):
         norb = 4
         nelec = (2, 2)

@@ -414,6 +414,38 @@ class KnownValues(unittest.TestCase):
         val = finger(fci.addons.symmetrize_wfn(ci, norb, nelec, [0,6,0,3,5,2], 2))
         self.assertAlmostEqual(val, 3.010642818688976, 12)
 
+    def test_symmetrize_wfn_large_orbital_space(self):
+        # 64 or more orbitals, against irreps enumerated from the occupied
+        # orbitals of each determinant
+        norb = 65
+        nelec = (2, 1)
+        orbsym = numpy.arange(norb) % 7 + 1  # no orbital is totally symmetric
+        pairs = sorted(combinations(range(norb), 2),
+                       key=lambda occ: sum(1 << p for p in occ))
+        irrep_a = numpy.array([orbsym[i] ^ orbsym[j] for i, j in pairs])
+        allowed = (irrep_a[:,None] ^ orbsym) == 1
+        ci = numpy.random.default_rng(3511).random((len(pairs), norb))
+        ref = numpy.where(allowed, ci, 0)
+        ref /= numpy.linalg.norm(ref)
+        ci1 = fci.addons.symmetrize_wfn(ci, norb, nelec, orbsym, wfnsym=1)
+        self.assertAlmostEqual(abs(ci1-ref).max(), 0, 12)
+
+    def test_guess_wfnsym_large_orbital_space(self):
+        norb = 66
+        # distinct irreps on orbitals 63, 64 and 65, so that skipping any of
+        # them changes the answer
+        orbsym = numpy.zeros(norb, dtype=int)
+        orbsym[63:] = 1, 2, 4
+        # determinant (i, j), i < j, has address j*(j-1)//2 + i
+        addr = 64*63//2 + 63  # alpha electrons in orbitals 63 and 64
+        na = fci.cistring.num_strings(norb, 2)
+        ci = numpy.zeros((na, norb))
+        ci[addr, 65] = 1  # beta electron in orbital 65
+        self.assertEqual(fci.addons.guess_wfnsym(ci, norb, (2, 1), orbsym), 7)
+        ci = numpy.zeros((na, 1))
+        ci[addr] = 1
+        self.assertEqual(fci.addons.guess_wfnsym(ci, norb, (2, 0), orbsym), 3)
+
     def test_des_and_cre(self):
         a4 = 10*numpy.arange(4)[:,None]
         a6 = 10*numpy.arange(6)[:,None]

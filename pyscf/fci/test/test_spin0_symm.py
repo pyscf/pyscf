@@ -137,6 +137,18 @@ Li    P
         self.assertAlmostEqual(ci_x.ravel().dot(ci_y.ravel()), 0, 9)
         self.assertAlmostEqual(abs(ci1.ravel().dot(ci_y.ravel())), 1, 9)
 
+    def test_large_orbital_space(self):
+        # H3+ singlet with 69 orbitals (issue #3511). The reference is the
+        # lowest eigenvalue of the two-electron Hamiltonian, diagonalized
+        # densely without using symmetry.
+        mol = gto.M(atom='H 0 0 -1.757; H 0 0 0; H 0 0 1.757', unit='Bohr',
+                    basis='aug-cc-pvtz', charge=1, symmetry=True, verbose=0)
+        mf = scf.RHF(mol).run()
+        sol = fci.FCI(mf)
+        e = sol.kernel()[0]
+        self.assertTrue(sol.converged)
+        self.assertAlmostEqual(e, -1.2694275077, 8)
+
 
 if __name__ == "__main__":
     print("Full Tests for spin0 symm")

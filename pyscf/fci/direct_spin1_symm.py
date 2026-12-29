@@ -203,7 +203,9 @@ def _gen_strs_irrep(strs, orbsym):
     # % 10 to convert irrep_ids to irrep of D2h
     orbsym_in_d2h = np.asarray(orbsym) % 10
     irreps = np.zeros(len(strs), dtype=np.int32)
-    if isinstance(strs, cistring.OIndexList):
+    # For 64 or more orbitals, strs is a 2D array of occupied orbitals. With no
+    # electron of one spin it is a plain (1,0) array, not an OIndexList.
+    if np.ndim(strs) == 2:
         nocc = strs.shape[1]
         for i in range(nocc):
             irreps ^= orbsym_in_d2h[strs[:,i]]
@@ -364,14 +366,17 @@ def _cyl_sym_csf2civec(strs, addr, orbsym, degen_mapping):
     '''For orbital basis rotation from E(+/-) basis to Ex/Ey basis, mimic the CI
     transformation  addons.transform_ci(civec, (0, nelec), u)
     '''
-    norb = orbsym.size
-    one_particle_strs = np.asarray([1 << i for i in range(norb)])
-    occ_masks = (strs[:,None] & one_particle_strs) != 0
-    na = strs.size
-    occ_idx_all_strs = np.where(occ_masks)[1].reshape(na,-1)
+    if strs.ndim == 2:  # already the occupied orbitals of each string
+        occ_idx_all_strs = strs
+    else:
+        norb = orbsym.size
+        one_particle_strs = np.asarray([1 << i for i in range(norb)])
+        occ_masks = (strs[:,None] & one_particle_strs) != 0
+        na = strs.size
+        occ_idx_all_strs = np.where(occ_masks)[1].reshape(na,-1)
 
     u = _cyl_sym_orbital_rotation(orbsym, degen_mapping)
-    ui = u[occ_masks[addr]].T.copy()
+    ui = u[occ_idx_all_strs[addr]].T.copy()
     minors = ui[occ_idx_all_strs]
     civec = np.linalg.det(minors)
     return civec
@@ -399,10 +404,15 @@ def _cyl_sym_orbital_rotation(orbsym, degen_mapping):
 
 def _sv_associated_det(ci_str, degen_mapping):
     '''Associated determinant for the sigma_v operation'''
+    # For 64 or more orbitals, ci_str lists the occupied orbitals. Python
+    # integers hold those strings, NumPy integers do not.
+    if np.ndim(ci_str) == 1:
+        ci_str = sum(1 << int(i) for i in ci_str)
     ci_str1 = 0
     nelec = 0
     sign = 1
     for i, j in enumerate(degen_mapping):
+        j = int(j)
         if ci_str & (1 << i) > 0:
             if i > j and ci_str & (1 << j) > 0:
                 # Ex, Ey orbitals swapped
@@ -421,7 +431,7 @@ def _strs_angular_momentum(strs, orbsym):
 
     # total angular for each determinant (CSF)
     ls = np.zeros(len(strs), dtype=int)
-    if isinstance(strs, cistring.OIndexList):
+    if np.ndim(strs) == 2:  # occupied-orbital lists, see _gen_strs_irrep
         nocc = strs.shape[1]
         for i in range(nocc):
             ls += orb_l[strs[:,i]]
@@ -484,8 +494,8 @@ def gen_str_irrep(strs, orbsym, link_index, rank_eri, irrep_eri):
 def _guess_wfnsym_cyl_sym(civec, strsa, strsb, orbsym):
     degen_mapping = orbsym.degen_mapping
     idx = abs(civec).argmax()
-    na = strsa.size
-    nb = strsb.size
+    na = len(strsa)
+    nb = len(strsb)
     addra = idx // nb
     addrb = idx % nb
     addra1, sign_a = _sv_associated_det(strsa[addra], degen_mapping)
@@ -620,13 +630,9 @@ def guess_wfnsym(solver, norb, nelec, fcivec=None, orbsym=None, wfnsym=None, **k
                     f'fcivec symmetry {wfnsym1}')
             wfnsym = wfnsym1
         else:
-            na, nb = strsa.size, strsb.size
-            orbsym_in_d2h = np.asarray(orbsym) % 10
-            airreps = np.zeros(na, dtype=np.int32)
-            birreps = np.zeros(nb, dtype=np.int32)
-            for i, ir in enumerate(orbsym_in_d2h):
-                airreps[np.bitwise_and(strsa, 1 << i) > 0] ^= ir
-                birreps[np.bitwise_and(strsb, 1 << i) > 0] ^= ir
+            airreps = _gen_strs_irrep(strsa, orbsym)
+            birreps = _gen_strs_irrep(strsb, orbsym)
+            na, nb = len(airreps), len(birreps)
 
             wfnsym = _id_wfnsym(solver, norb, nelec, orbsym, wfnsym)
             groupname = getattr(solver.mol, 'groupname', None)
