@@ -575,7 +575,7 @@ class MP2Base(lib.StreamObject):
             correlation energy.  Default value is 1e-7.
         conv_tol_normt : float
             For non-canonical MP2, converge threshold for
-            norm(t2).  Default value is 1e-5.
+            norm(t2).  Default value is 1e-6.
         max_cycle : int
             For non-canonical MP2, max number of MP2
             iterations.  Default value is 50.
@@ -613,7 +613,7 @@ class MP2Base(lib.StreamObject):
     # Use CCSD default settings for the moment
     max_cycle = getattr(__config__, 'cc_ccsd_CCSD_max_cycle', 50)
     conv_tol = getattr(__config__, 'cc_ccsd_CCSD_conv_tol', 1e-7)
-    conv_tol_normt = getattr(__config__, 'cc_ccsd_CCSD_conv_tol_normt', 1e-5)
+    conv_tol_normt = getattr(__config__, 'cc_ccsd_CCSD_conv_tol_normt', 1e-6)
     exclude_t1 = getattr(__config__, 'mp_mp2_exclude_t1', False)
 
     _keys = {
