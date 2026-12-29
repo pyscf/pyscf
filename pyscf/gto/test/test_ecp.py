@@ -335,6 +335,32 @@ Na F
         mat2 = mol.set_geom_('Na, 0.00, 0.00, 0.00; Cl, 0.00, 0.00, 2.051').intor('ECPscalar')
         self.assertAlmostEqual(abs(mat0[2] - (mat2 - mat1) / 0.002).max(), 0, 5)
 
+    def test_ecp_rinv_deriv_on_atom_without_ecp(self):
+        # issue #3669: the rinv-derivative kernels must zero the output when
+        # the rinv atom carries no ECP rather than leave the buffer untouched
+        mol = gto.M(atom='Na 0 0 0; H 0 0 2.05', unit='B',
+                    basis='lanl2dz', ecp={'Na': 'lanl2dz'})
+        molc = mol.copy()
+        molc.cart = True
+        for m in (mol, molc):
+            nao = m.nao
+            for intor, comp in (('ECPscalar_iprinv', 3),
+                                ('ECPscalar_ipiprinv', 9),
+                                ('ECPscalar_iprinvip', 9)):
+                with m.with_rinv_at_nucleus(1):
+                    v = m.intor(intor, out=numpy.full((comp, nao, nao), numpy.nan))
+                    v_auto = m.intor(intor)
+                self.assertEqual(v_auto.shape, (comp, nao, nao))
+                self.assertTrue(numpy.all(v == 0), f'{intor} cart={m.cart}')
+                self.assertTrue(numpy.all(v_auto == 0), f'{intor} auto cart={m.cart}')
+
+            # Na is the only ECP atom, hence iprinv on Na equals ipnuc
+            with m.with_rinv_at_nucleus(0):
+                v = m.intor('ECPscalar_iprinv', comp=3,
+                            out=numpy.full((3, nao, nao), numpy.nan))
+            ref = m.intor('ECPscalar_ipnuc', comp=3)
+            self.assertAlmostEqual(abs(v - ref).max(), 0, 12)
+
     def test_ecp_hessian1(self):
         mol = gto.M(atom='Na, 0.00, 0.00, 0.00; Cl, 0.00, 0.00, 2.050',
                     basis='lanl2dz', ecp = 'lanl2dz', unit='B')

@@ -466,6 +466,7 @@ _INTOR_FUNCTIONS = {
     'ECPscalar_ipnuc'           : (3, None),
     'ECPscalar_iprinv'          : (3, None),
     'ECPscalar_ignuc'           : (3, None),
+    'ECPscalar_ipiprinv'        : (9, None),
     'ECPscalar_iprinvip'        : (9, None),
     'ECPso'                     : (3, 1),
 }
