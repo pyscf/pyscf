@@ -178,6 +178,7 @@ class KnownValues(unittest.TestCase):
         mol = gto.M(atom=atom, basis={'H': 'cc-pVDZ'}, verbose=0)
         ref = gto.M(atom=atom, basis={'H1': 'cc-pVDZ', 'H2': 'cc-pVDZ'},
                     verbose=0)
+        self.assertEqual(df.addons.autoaux(mol), df.addons.autoaux(ref))
         aux = df.addons.make_auxmol(mol, auxbasis={
             'default': 'weigend', 'H': 'autoaux'})
         ref_aux = df.addons.make_auxmol(ref, auxbasis={

@@ -328,6 +328,11 @@ class KnownValues(unittest.TestCase):
                            'si1': 'gth-pade'})
         self.assertNotEqual(cell._pseudo['Si1'], cell._pseudo['Si'])
 
+        cell = pgto.M(atom='Si1 0 0 0; Si 0 0 2', a=np.eye(3)*7,
+                      basis={'Si': 'gth-dzvp'}, pseudo={'Si': 'gth-pbe'},
+                      verbose=0)
+        self.assertEqual(cell._pseudo['Si1'], cell._pseudo['Si'])
+
     def test_ecp_int(self):
         cell = pgto.Cell()
         cell.a = numpy.eye(3) * 8

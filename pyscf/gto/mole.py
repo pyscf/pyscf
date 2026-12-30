@@ -4030,17 +4030,30 @@ class Mole(MoleBase):
 def _parse_default_basis(basis, uniq_atoms):
     if isinstance(basis, (str, tuple, list)):
         # default basis for all atoms
-        _basis = {a: basis for a in uniq_atoms}
-    elif 'default' in basis:
-        default_basis = basis['default']
-        # Normalize explicit keys before assigning each actual atom its basis.
-        # Materialize inherited entries: downstream consumers index by atom label.
-        explicit = {_atom_symbol(k): v for k, v in basis.items() if k != 'default'}
-        _basis = {a: explicit.get(a, explicit.get(_rm_digit(a), default_basis))
-                  for a in uniq_atoms}
-        _basis.update(explicit)
-    else:
-        _basis = basis
+        return {a: basis for a in uniq_atoms}
+
+    # Normalize explicit keys before assigning each actual atom its basis.
+    # Materialize inherited entries: downstream consumers index by atom label.
+    explicit = {_atom_symbol(k): v for k, v in basis.items() if k != 'default'}
+    has_default = 'default' in basis
+    default_basis = basis.get('default')
+
+    _basis = {}
+    for a in uniq_atoms:
+        keys = [a, _rm_digit(a)]
+        upper = a.upper()
+        if upper[:2] == 'X-':
+            keys.extend((a[2:], _rm_digit(a[2:])))
+        elif upper[:6] == 'GHOST-':
+            keys.extend((a[6:], _rm_digit(a[6:])))
+        for key in keys:
+            if key in explicit:
+                _basis[a] = explicit[key]
+                break
+        else:
+            if has_default:
+                _basis[a] = default_basis
+    _basis.update(explicit)
     return _basis
 
 def _parse_nuc_mod(str_or_int_or_fn):

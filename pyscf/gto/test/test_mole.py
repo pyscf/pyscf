@@ -440,6 +440,24 @@ C    SP
                 self.assertEqual(set(mol._basis), {'H@1', 'H:2', 'H', 'He'})
                 self.assertEqual(mol._basis['H@1'], mol._basis['H'])
 
+    def test_default_basis_ghost_tagged_atom_priority(self):
+        atom = 'H@1 0 0 0; X-H1 0 0 1; GHOST-H2 0 0 2; H 0 0 3'
+        mol = gto.M(atom=atom, basis={'default': 'sto3g', 'H': '631g'},
+                    verbose=0)
+        aoslice = mol.aoslice_by_atom()
+        self.assertEqual((aoslice[:, 3] - aoslice[:, 2]).tolist(),
+                         [2, 2, 2, 2])
+        self.assertEqual(mol._basis['X-H1'], mol._basis['H'])
+        self.assertEqual(mol._basis['GHOST-H2'], mol._basis['H'])
+
+    def test_element_basis_tagged_atom_without_default(self):
+        atom = 'H1 0 0 0; H2 0 0 1; X-H1 0 0 2'
+        mol = gto.M(atom=atom, basis={'H': '631g'}, verbose=0)
+        aoslice = mol.aoslice_by_atom()
+        self.assertEqual((aoslice[:, 3] - aoslice[:, 2]).tolist(),
+                         [2, 2, 2])
+        self.assertEqual(set(mol._basis), {'H', 'H1', 'H2', 'X-H1'})
+
     def test_default_ecp_tagged_atom_priority(self):
         atom = 'Bi@1 0 0 0; Bi 0 0 3.5'
         for bismuth in ('bi', 83):
