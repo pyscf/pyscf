@@ -472,7 +472,15 @@ def _dip_correction(mf):
     madelung = (-2.83729747948, -3.63923344951, -4.58486207411)
     vol = cell.vol
     L = vol ** (1./3)
-    chg = cell.charge
+    # For k-point calculations, cell.charge is the charge of the supercell
+    # (see Cell.tot_electrons). The point-charge correction needs the charge
+    # of the unit cell.
+    from pyscf.pbc.scf import khf
+    nkpts = 1
+    if isinstance(mf, khf.KSCF):
+        kpts = mf.kpts
+        nkpts = getattr(kpts, 'nkpts', len(kpts))
+    chg = cell.charge / nkpts
 
     # epsilon is the dielectric constant of the system. For systems
     # surrounded by vacuum, epsilon = 1.

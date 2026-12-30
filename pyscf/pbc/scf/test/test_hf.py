@@ -589,6 +589,20 @@ class KnownValues(unittest.TestCase):
         dip = mf.dip_moment(cell, dm)
         self.assertAlmostEqual(abs(dip).max(), 0, 1)
 
+    def test_makov_payne_monopole_kpts(self):
+        # For k-points, cell.charge is the supercell charge. The monopole
+        # correction must use the charge per unit cell (issue #3218).
+        def make_cell(charge):
+            return pbcgto.M(atom='He 0 0 0; He 1.4 0 0', a=numpy.eye(3)*4.,
+                            basis='sto-3g', mesh=[15]*3, charge=charge,
+                            verbose=0)
+        mf_g = pscf.RHF(make_cell(2)).run()
+        cell_k = make_cell(4)
+        mf_k = pscf.KRHF(cell_k, cell_k.make_kpts([2,1,1])).run()
+        de_g = pbchf._dip_correction(mf_g)[0]
+        de_k = pbchf._dip_correction(mf_k)[0]
+        self.assertAlmostEqual(abs(de_k - de_g).max(), 0, 9)
+
     def test_init_guess_by_1e(self):
         dm = mf.get_init_guess(key='1e')
         self.assertAlmostEqual(lib.fp(dm), 0.025922864381755062, 6)
