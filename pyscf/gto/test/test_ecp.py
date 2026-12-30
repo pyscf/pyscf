@@ -539,6 +539,35 @@ Eu F
         self.assertTrue(abs(ref).max() > 1e-2)
         self.assertAlmostEqual(abs(mat.reshape(3,3,nao,nao)[:,2] - ref).max(), 0, 5)
 
+    def test_ecp_angular_momentum_limit(self):
+        def make_mol(ecp_atom, l1, l2):
+            basis = {ecp_atom: [[l1, [.8, 1]]], 'H': [[l2, [.6, 1]]]}
+            return gto.M(atom=f'{ecp_atom} .1 .2 0; H 0 0 1.6', unit='B',
+                         basis=basis, ecp={ecp_atom: 'lanl2dz'}, spin=None)
+
+        # l = 16 for the second derivatives of a pair of k shells
+        mol = make_mol('Na', 7, 7)
+        for intor in ('ECPscalar_ipipnuc', 'ECPscalar_ipnucip',
+                      'ECPscalar_ipiprinv', 'ECPscalar_iprinvip'):
+            with self.assertRaises(NotImplementedError):
+                mol.intor(intor, comp=9)
+            with self.assertRaises(NotImplementedError):
+                mol.intor_by_shell(intor, (0, 1), comp=9)
+
+        # l = 16 without derivatives
+        mol = make_mol('Na', 8, 8)
+        self.assertRaises(NotImplementedError, mol.intor, 'ECPscalar')
+        # Only the shells in shls_slice are considered
+        mol = make_mol('Na', 0, 8)
+        self.assertRaises(NotImplementedError, mol.intor, 'ECPscalar')
+        mol.intor('ECPscalar', shls_slice=(0, 1, 0, 2))
+
+        # l = 12 + 2 for the shell and l = 2 for the ECP
+        mol = make_mol('Ag', 0, 12)
+        with self.assertRaises(NotImplementedError):
+            mol.intor('ECPscalar_ipipnuc', comp=9, shls_slice=(1, 2, 0, 1))
+        mol.intor('ECPscalar_ipnuc', shls_slice=(1, 2, 0, 1))
+
 if __name__ == '__main__':
     print("Full Tests for ECP")
     unittest.main()

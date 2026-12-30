@@ -24,12 +24,14 @@ from functools import reduce
 import numpy as np
 from pyscf import lib
 from pyscf import gto
+from pyscf.gto.moleintor import _check_ecp_angular
 from pyscf.pbc.gto.cell import _split_basis
 from pyscf.pbc.df import incore
 
 
 def ecp_int(cell, kpts=None, intor='ECPscalar'):
     assert intor in ('ECPscalar', 'ECPso')
+    _check_ecp_angular(intor, cell._bas, cell._bas, cell._ecpbas)
     lib.logger.debug(cell, 'PBC-ECP integrals')
     if kpts is None:
         kpts_lst = np.zeros((1,3))
