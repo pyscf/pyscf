@@ -122,7 +122,7 @@ jobs:
         run: ./.github/workflows/run_ci.sh
 
   macos-build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     strategy:
       fail-fast: true
       matrix:
