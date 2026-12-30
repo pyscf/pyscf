@@ -155,10 +155,12 @@ def autoaux(mol):
             newbasis = {symb: expand(symb) for symb in uniq_atoms}
     else:
         newbasis = {}
+        orbital_basis = (gto.mole._parse_default_basis(mol.basis, uniq_atoms)
+                         if isinstance(mol.basis, dict) else mol.basis)
         for symb in uniq_atoms:
-            if symb in mol.basis and isinstance(mol.basis[symb], str):
+            if symb in orbital_basis and isinstance(orbital_basis[symb], str):
                 try:
-                    auxbs = bse.autoaux(mol.basis[symb], gto.charge(symb))
+                    auxbs = bse.autoaux(orbital_basis[symb], gto.charge(symb))
                     newbasis[symb] = next(iter(auxbs.values()))
                 except KeyError:
                     newbasis[symb] = expand(symb)
@@ -186,9 +188,11 @@ def autoabs(mol):
         newbasis = bse.autoabs(mol.basis, elements)
     else:
         newbasis = {}
+        orbital_basis = (gto.mole._parse_default_basis(mol.basis, uniq_atoms)
+                         if isinstance(mol.basis, dict) else mol.basis)
         for symb in uniq_atoms:
-            if symb in mol.basis and isinstance(mol.basis[symb], str):
-                auxbs = bse.autoabs(mol.basis[symb], gto.charge(symb))
+            if symb in orbital_basis and isinstance(orbital_basis[symb], str):
+                auxbs = bse.autoabs(orbital_basis[symb], gto.charge(symb))
                 newbasis[symb] = next(iter(auxbs.values()))
             else:
                 raise NotImplementedError
