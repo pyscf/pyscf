@@ -148,6 +148,19 @@ C    SP
         self.assertEqual(len(msgs), 2)
         self.assertEqual(mol.nelectron, 130)
 
+        # a labelled atom and its plain element report one missing ECP warning
+        mol = gto.Mole()
+        mol.atom = 'Bi@1 0 0 0; Bi 0 0 3.5'
+        mol.basis = {'default': 'def2-svp', 'Bi': 'lanl2dz'}
+        mol.ecp = {}
+        mol.verbose = 4
+        mol.stdout = io.StringIO()
+        mol.build(dump_input=False)
+        msgs = [line for line in mol.stdout.getvalue().splitlines()
+                if 'not specified' in line]
+        self.assertEqual(len(msgs), 1)
+        self.assertIn('ECP for Bi not specified', msgs[0])
+
         # labelled atoms inherit the ECP of the plain element in make_ecp_env
         mol = gto.Mole()
         mol.atom = 'Au1 0 0 0; Au2 0 0 2.6'
@@ -274,6 +287,24 @@ C    SP
           H1 -0.9444878100 0.0000000000 1.3265673200
           H1 -0.9444878100 0.0000000000 -1.3265673200''', basis={'H':'sto3g', 'H1':'321g'}, charge=1)
         self.assertTrue(not gto.same_mol(mol3, mol2))
+
+    def test_same_mol_basis_resolution(self):
+        atom = 'F 0 0 0; H1 0 0 1'
+        mol1 = gto.M(atom=atom, basis={'default': 'sto3g', 'H': '631g'},
+                     verbose=0)
+        mol2 = gto.M(atom=atom, basis={'F': 'sto3g', 'H1': '631g'},
+                     verbose=0)
+        self.assertTrue(gto.same_mol(mol1, mol2))
+        self.assertTrue(gto.same_basis_set(mol1, mol2))
+        mol3 = gto.M(atom=atom, basis={'default': 'sto3g', 'H': 'ccpvdz'},
+                     verbose=0)
+        self.assertFalse(gto.same_basis_set(mol1, mol3))
+
+        atom = 'H1 0 0 0; H2 0 0 1'
+        mol4 = gto.M(atom=atom, basis={'H': 'sto3g'}, verbose=0)
+        mol5 = gto.M(atom=atom, basis={'H1': 'sto3g', 'H2': 'sto3g'},
+                     verbose=0)
+        self.assertTrue(gto.same_mol(mol4, mol5))
 
     def test_inertia_momentum(self):
         mol1 = gto.Mole()
