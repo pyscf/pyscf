@@ -735,6 +735,33 @@ class KnownValues(unittest.TestCase):
         self.assertTrue(np.allclose(eri1111, ref, atol=1e-9, rtol=1e-9))
         self.assertAlmostEqual(lib.fp(eri1111), (1.2410388899583582-5.2370501878355006e-06j), 8)
 
+    def test_contract_compact_small_blksize(self):
+        # issue #3756: buffer overflow when blksize < nmo or blksize <= 0
+        mydf = fft.FFTDF(cell)
+        mesh = mydf.mesh
+        ngrids = numpy.prod(mesh)
+        coords = cell.gen_uniform_grids(mesh)
+        aoT = numpy.asarray(mydf._numint.eval_ao(cell, coords)[0].T, order='C')
+        coulG = tools.get_coulG(cell, mesh=mesh)
+        nao = aoT.shape[0]
+        npair = nao * (nao + 1) // 2
+        ref = fft_ao2mo._contract_compact(mydf, (aoT, aoT), coulG, max_memory=1e5)
+
+        def budget(blksize):
+            # max_memory (MB) for which _contract_compact derives this blksize
+            return ((blksize - 1) * 2 * ngrids + npair**2) * 8e-6 + 1e-9
+
+        for max_memory in (budget(nao-1), budget(2), budget(1), budget(0), 0):
+            eri = fft_ao2mo._contract_compact(mydf, (aoT, aoT), coulG, max_memory)
+            self.assertAlmostEqual(abs(eri - ref).max(), 0, 14)
+
+        # nmoi != nmok
+        nk = nao - 2
+        eri = fft_ao2mo._contract_compact(mydf, (aoT, aoT[:nk]), coulG, 0)
+        self.assertAlmostEqual(abs(eri - ref[:,:nk*(nk+1)//2]).max(), 0, 14)
+        eri = fft_ao2mo._contract_compact(mydf, (aoT[:nk], aoT), coulG, 0)
+        self.assertAlmostEqual(abs(eri - ref[:nk*(nk+1)//2]).max(), 0, 14)
+
     def test_get_eri_0011(self):
         odf = aft.AFTDF(cell1)
         df = fft.FFTDF(cell1)
