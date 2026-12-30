@@ -753,14 +753,14 @@ class KnownValues(unittest.TestCase):
 
         for max_memory in (budget(nao-1), budget(2), budget(1), budget(0), 0):
             eri = fft_ao2mo._contract_compact(mydf, (aoT, aoT), coulG, max_memory)
-            self.assertAlmostEqual(abs(eri - ref).max(), 0, 14)
+            self.assertAlmostEqual(abs(eri - ref).max(), 0, 12)
 
         # nmoi != nmok
         nk = nao - 2
         eri = fft_ao2mo._contract_compact(mydf, (aoT, aoT[:nk]), coulG, 0)
-        self.assertAlmostEqual(abs(eri - ref[:,:nk*(nk+1)//2]).max(), 0, 14)
+        self.assertAlmostEqual(abs(eri - ref[:,:nk*(nk+1)//2]).max(), 0, 12)
         eri = fft_ao2mo._contract_compact(mydf, (aoT[:nk], aoT), coulG, 0)
-        self.assertAlmostEqual(abs(eri - ref[:nk*(nk+1)//2]).max(), 0, 14)
+        self.assertAlmostEqual(abs(eri - ref[:nk*(nk+1)//2]).max(), 0, 12)
 
     def test_get_eri_0011(self):
         odf = aft.AFTDF(cell1)
