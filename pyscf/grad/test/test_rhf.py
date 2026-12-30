@@ -256,6 +256,17 @@ class KnownValues(unittest.TestCase):
         e2 = mf_scan('F 0 0 0; H 0 0 1.759')
         self.assertAlmostEqual(g[1, 2], (e1 - e2)/2e-3, delta=3e-6)
 
+    def test_local_gth_pp_grad(self):
+        # The hydrogen GTH-PADE potential has no nonlocal projectors.
+        mol = gto.M(atom='H 0 0 0; H 0 0 1.7', unit='B', basis='gth-szv',
+                    pseudo='gth-pade', verbose=0)
+        mf = mol.RHF().run()
+        g = mf.nuc_grad_method().kernel()
+        mf_scan = mf.as_scanner()
+        e1 = mf_scan('H 0 0 0; H 0 0 1.7001')
+        e2 = mf_scan('H 0 0 0; H 0 0 1.6999')
+        self.assertAlmostEqual(g[1, 2], (e1 - e2)/2e-4, delta=1e-8)
+
     def test_gth_pp_hcore_grad(self):
         from pyscf.df import incore
         from pyscf.gto import pp_int
