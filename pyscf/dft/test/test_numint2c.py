@@ -37,6 +37,9 @@ def setUpModule():
     with lib.temporary_env(dft.radi, ATOM_SPECIFIC_TREUTLER_GRIDS=False):
         mf = mol.GKS()
         mf.grids.level = 3
+        # test_get_rho fingerprints rho on this particular set of grid
+        # points, so keep every point.
+        mf.grids.becke_weight_cutoff = 0
         mf.grids.build()
 
 def tearDownModule():

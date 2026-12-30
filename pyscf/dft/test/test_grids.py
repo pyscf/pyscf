@@ -54,6 +54,9 @@ class KnownValues(unittest.TestCase):
     def test_gen_grid(self):
         grid = gen_grid.Grids(h2o)
         grid.prune = None
+        # These reference values fingerprint the grid generation itself, so
+        # the Becke-weight screening is switched off here.
+        grid.becke_weight_cutoff = 0
         grid.radi_method = radi.gauss_chebyshev
         grid.becke_scheme = gen_grid.original_becke
         grid.radii_adjust = radi.becke_atomic_radii_adjust
@@ -83,6 +86,7 @@ class KnownValues(unittest.TestCase):
     def test_radi(self):
         grid = gen_grid.Grids(h2o)
         grid.prune = None
+        grid.becke_weight_cutoff = 0
         grid.radii_adjust = radi.becke_atomic_radii_adjust
         grid.atomic_radii = radi.COVALENT_RADII
         grid.radi_method = radi.mura_knowles
@@ -101,6 +105,7 @@ class KnownValues(unittest.TestCase):
     def test_prune(self):
         grid = gen_grid.Grids(h2o)
         grid.prune = gen_grid.sg1_prune
+        grid.becke_weight_cutoff = 0
         grid.atom_grid = {"H": (10, 50), "O": (10, 50),}
         grid.alignment = 0
         grid.build(with_non0tab=False)
@@ -133,6 +138,7 @@ class KnownValues(unittest.TestCase):
         grid = gen_grid.Grids(h2o)
         grid.atom_grid = {"H": (10, 110), "O": (10, 110),}
         grid.cutoff = 1e-15
+        grid.becke_weight_cutoff = 0
         grid.build()
         coords = grid.coords*10.
         non0 = gen_grid.make_mask(h2o, coords)
@@ -141,10 +147,59 @@ class KnownValues(unittest.TestCase):
 
     def test_overwriting_grids_attribute(self):
         g = gen_grid.Grids(h2o).run()
-        self.assertEqual(g.weights.size, 34312)
+        self.assertEqual(g.weights.size, 34032)
 
         g.atom_grid = {"H": (10, 110), "O": (10, 110),}
         self.assertTrue(g.weights is None)
+
+    def test_becke_weight_screening(self):
+        eps = numpy.finfo(numpy.float64).eps
+
+        def build(cutoff):
+            g = gen_grid.Grids(h2o)
+            g.becke_weight_cutoff = cutoff
+            g.alignment = 0    # no zero-weight padding, to keep the test simple
+            g.build(with_non0tab=False)
+            return g
+
+        full = build(0)
+        screened = build(eps)
+        self.assertEqual(gen_grid.Grids(h2o).becke_weight_cutoff, eps)
+        self.assertTrue(screened.weights.size < full.weights.size)
+
+        # Every surviving point passes the screening criterion, and the Becke
+        # partition weight is a factor in [0, 1].
+        becke_weight = screened.weights / screened.quadrature_weights
+        self.assertTrue(becke_weight.min() >= eps)
+        self.assertTrue(becke_weight.max() <= 1 + 1e-12)
+
+        # The screening does not change what the grid integrates.
+        from pyscf import scf
+        dm = scf.RHF(h2o).get_init_guess()
+        ni = dft.numint.NumInt()
+        nelec = [numpy.dot(ni.get_rho(h2o, dm, g), g.weights)
+                 for g in (full, screened)]
+        self.assertAlmostEqual(nelec[1], nelec[0], 10)
+
+        # Points carrying a negative quadrature weight must survive: some
+        # Lebedev rules have negative weights (issue #3713), and screening on
+        # the weight itself rather than on the partition factor would discard
+        # them all.
+        self.assertTrue((full.quadrature_weights < 0).sum() > 0)
+        self.assertTrue((screened.quadrature_weights < 0).sum() > 0)
+
+        # Nothing is screened for a single atom, where the partition weight is 1
+        atom = gto.M(atom='Ar 0 0 0', basis='6-31g', verbose=0)
+        g0 = gen_grid.Grids(atom)
+        g0.becke_weight_cutoff = 0
+        g0.alignment = 0
+        g0.build(with_non0tab=False)
+        g1 = gen_grid.Grids(atom)
+        g1.alignment = 0
+        g1.build(with_non0tab=False)
+        self.assertEqual(g1.weights.size, g0.weights.size)
+        self.assertAlmostEqual(
+            abs(g1.weights / g1.quadrature_weights - 1).max(), 0, 14)
 
     def test_arg_group_coords(self):
         mol = h2o
@@ -191,6 +246,7 @@ class TreutlerAhlrichsGrids(unittest.TestCase):
     def test_gen_grid(self):
         grid = gen_grid.Grids(h2o)
         grid.prune = None
+        grid.becke_weight_cutoff = 0
         grid.radi_method = radi.treutler_ahlrichs
         grid.alignment = 0
         grid.atom_grid = {"H": (10, 50), "O": (10, 50),}
@@ -201,6 +257,7 @@ class TreutlerAhlrichsGrids(unittest.TestCase):
     def test_prune(self):
         grid = gen_grid.Grids(h2o)
         grid.radi_method = radi.treutler_ahlrichs
+        grid.becke_weight_cutoff = 0
         grid.prune = gen_grid.sg1_prune
         grid.atom_grid = {"H": (10, 50), "O": (10, 50),}
         grid.alignment = 0
