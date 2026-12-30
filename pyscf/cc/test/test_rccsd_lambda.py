@@ -23,6 +23,7 @@ from pyscf import gto
 from pyscf import scf
 from pyscf import ao2mo
 from pyscf.cc import rccsd
+from pyscf.cc import uccsd
 from pyscf.cc import addons
 from pyscf.cc import rccsd_lambda
 from pyscf.cc import ccsd_rdm
@@ -177,6 +178,13 @@ class KnownValues(unittest.TestCase):
         e1+= numpy.einsum('ijkl,ijkl', eri, dm2) * .5
         e1+= mol.energy_nuc()
         self.assertAlmostEqual(e1, mycc.e_tot, 6)
+
+    def test_rdm1_vs_uccsd(self):
+        # With default settings, RCCSD and UCCSD should be converged equally
+        # well for a closed-shell molecule. See issue #1113
+        dm1 = rccsd.RCCSD(mf).run().make_rdm1()
+        dm1a, dm1b = uccsd.UCCSD(mf.to_uhf()).run().make_rdm1()
+        self.assertAlmostEqual(abs(dm1 - (dm1a + dm1b)).max(), 0, 6)
 
     def test_rdm_trace(self):
         mycc = rccsd.RCCSD(mf)
