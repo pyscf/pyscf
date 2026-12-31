@@ -534,8 +534,7 @@ class KSCF(pbchf.SCF):
     def kpts(self, x):
         kpts = np.reshape(x, (-1,3))
         self.with_df.kpts = kpts
-        if self.rsjk:
-            self.rsjk.kpts = kpts
+        self._sync_rsjk()
 
     @property
     def kmesh(self):
@@ -563,12 +562,10 @@ class KSCF(pbchf.SCF):
         #        self.precompute_exx()
         #    logger.info(self, 'WS alpha = %s', self.exx_alpha)
 
-        kpts = self.kpts
-        if self.rsjk:
-            if not np.all(self.rsjk.kpts == kpts):
-                self.rsjk = self.rsjk.__class__(cell, kpts)
+        self._sync_rsjk(cell)
 
         # for GDF and MDF
+        kpts = self.kpts
         with_df = self.with_df
         if len(kpts) > 1 and getattr(with_df, '_j_only', False):
             logger.warn(self, 'df.j_only cannot be used with k-point HF')

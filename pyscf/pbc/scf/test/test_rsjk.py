@@ -305,6 +305,47 @@ class KnownValues(unittest.TestCase):
         self.assertAlmostEqual(abs(vj-refj).max(), 0, 7)
         self.assertAlmostEqual(abs(vk-refk).max(), 0, 7)
 
+    def test_build_rsjk_roundoff(self):
+        cell = Cell().build(a=np.eye(3)*3, atom='He 0 0 0', basis='sto-3g', verbose=0)
+        kpts = cell.make_kpts([2, 1, 1])
+        for mf in (scf.RHF(cell), scf.KRHF(cell, kpts), dft.KRKS(cell, kpts), dft.KUKS(cell, kpts)):
+            with self.subTest(method=type(mf)):
+                builder = mf.rsjk = rsjk.RangeSeparatedJKBuilder(cell, mf.kpts + 1e-16)
+                builder.purify = False
+                builder.supmol_sr = object()
+                mf.build(cell)
+                self.assertIs(mf.rsjk, builder)
+                self.assertFalse(builder.purify)
+                self.assertIsNotNone(builder.supmol_sr)
+
+    def test_build_rsjk_changed_kpts(self):
+        cell = Cell().build(a=np.eye(3)*3, atom='He 0 0 0', basis='sto-3g', verbose=0)
+        kpts = cell.make_kpts([2, 1, 1])
+        mf = scf.KRHF(cell, kpts)
+        shifted = kpts.copy()
+        shifted[1, 0] += 2e-7
+        for old in (cell.make_kpts([3, 1, 1]), kpts[::-1], shifted):
+            with self.subTest(kpts=old):
+                builder = mf.rsjk = rsjk.RangeSeparatedJKBuilder(cell, old)
+                builder.purify = False
+                builder.supmol_sr = object()
+                mf.build()
+                self.assertIs(mf.rsjk, builder)
+                self.assertFalse(builder.purify)
+                self.assertIsNone(builder.supmol_sr)
+                np.testing.assert_array_equal(builder.kpts, mf.kpts)
+
+    def test_set_rsjk_kpts(self):
+        cell = Cell().build(a=np.eye(3)*3, atom='He 0 0 0', basis='sto-3g', verbose=0)
+        kpts = cell.make_kpts([2, 1, 1])
+        for mf, attr, value in ((scf.RHF(cell), 'kpt', kpts[1]), (scf.KRHF(cell), 'kpts', kpts)):
+            with self.subTest(attr=attr):
+                builder = mf.rsjk = rsjk.RangeSeparatedJKBuilder(cell)
+                builder.supmol_sr = object()
+                setattr(mf, attr, value)
+                self.assertIsNone(builder.supmol_sr)
+                np.testing.assert_array_equal(builder.kpts, mf.kpts)
+
     def test_krks_rsjk(self):
         cell = Cell().build(
              a = np.eye(3)*1.8,

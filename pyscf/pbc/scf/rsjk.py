@@ -48,6 +48,7 @@ from pyscf import __config__
 RCUT_THRESHOLD = getattr(__config__, 'pbc_scf_rsjk_rcut_threshold', 1.0)
 OMEGA_MIN = rsdf_builder.OMEGA_MIN
 INDEX_MIN = rsdf_builder.INDEX_MIN
+RSJK_KPT_TOL = 1e-7
 
 class RangeSeparatedJKBuilder(lib.StreamObject):
     _keys = {
@@ -453,7 +454,7 @@ class RangeSeparatedJKBuilder(lib.StreamObject):
             self.build()
 
         # Does not support to specify arbitrary kpts
-        if kpts is not None and abs(kpts-self.kpts).max() > 1e-7:
+        if kpts is not None and abs(kpts-self.kpts).max() > RSJK_KPT_TOL:
             raise RuntimeError('kpts error. kpts cannot be modified in RSJK')
         kpts = np.asarray(self.kpts.reshape(-1, 3), order='C')
 
