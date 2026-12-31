@@ -594,18 +594,11 @@ def _contract_s4vvvv_t2(mycc, mol, vvvv, t2, out=None, verbose=None):
         blksize = numpy.sqrt(max(BLKMIN**2, max_memory*.95e6/8/unit))
         blksize = int(min((nvira+3)/4, blksize))
 
-        if in_core_c:
-            def load(v_slice):
-                i0, i1 = v_slice
-                off0 = i0*(i0+1)//2
-                off1 = i1*(i1+1)//2
-                return vvvv[off0:off1]
-        else:
-            def load(v_slice):
-                i0, i1 = v_slice
-                off0 = i0*(i0+1)//2
-                off1 = i1*(i1+1)//2
-                return numpy.asarray(vvvv[off0:off1], order='C')
+        def load(v_slice):
+            i0, i1 = v_slice
+            off0 = i0*(i0+1)//2
+            off1 = i1*(i1+1)//2
+            return numpy.asarray(vvvv[off0:off1], order='C')
 
         tril2sq = lib.square_mat_in_trilu_indices(nvira)
         loadbuf = numpy.empty((blksize,blksize,nvirb,nvirb))

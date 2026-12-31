@@ -154,7 +154,6 @@ def _sort_eri(mycc, eris, nocc, nvir, vvop, log):
     blksize = min(nvir, max(16, int(max_memory*1e6/8/(nvir*nocc*nmo))))
     log.debug1('_sort_eri max_memory %g  blksize %d', max_memory, blksize)
     dtype = vvop.dtype
-    is_complex = numpy.iscomplexobj(dtype.type(0))
     use_bg = mycc.async_io and not isinstance(vvop, numpy.ndarray)
     with lib.call_in_background(vvop.__setitem__, sync=not use_bg) as save:
         bufopv = numpy.empty((nocc,nmo,nvir), dtype=dtype)
@@ -165,12 +164,8 @@ def _sort_eri(mycc, eris, nocc, nvir, vvop, log):
                 ovvv = eris.get_ovvv(slice(None), slice(j0,j1))
                 for j in range(j0,j1):
                     jj = j - j0
-                    if is_complex:
-                        bufopv[:,:nocc,:] = ovov[:,jj].conj()
-                        bufopv[:,nocc:,:] = ovvv[:,jj].conj()
-                    else:
-                        bufopv[:,:nocc,:] = ovov[:,jj]
-                        bufopv[:,nocc:,:] = ovvv[:,jj]
+                    bufopv[:,:nocc,:] = ovov[:,jj].conj()
+                    bufopv[:,nocc:,:] = ovvv[:,jj].conj()
                     save(j, bufopv.transpose(2,0,1))
                     bufopv, buf1 = buf1, bufopv
                 cpu1 = log.timer_debug1('transpose %d:%d'%(j0,j1), *cpu1)
@@ -181,8 +176,8 @@ def _sort_eri(mycc, eris, nocc, nvir, vvop, log):
                 for j in range(j0,j1):
                     oov = ovov[o_sorted,j-j0]
                     ovv = ovvv[o_sorted,j-j0]
-                    bufopv[:,:nocc,:] = oov[:,o_sorted][:,:,v_sorted].conj()
-                    bufopv[:,nocc:,:] = ovv[:,v_sorted][:,:,v_sorted].conj()
+                    bufopv[:,:nocc,:] = oov[:,o_sorted[:,None],v_sorted].conj()
+                    bufopv[:,nocc:,:] = ovv[:,v_sorted[:,None],v_sorted].conj()
                     save(vrank[j], bufopv.transpose(2,0,1))
                     bufopv, buf1 = buf1, bufopv
                 cpu1 = log.timer_debug1('transpose %d:%d'%(j0,j1), *cpu1)
