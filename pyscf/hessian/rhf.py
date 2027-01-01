@@ -62,6 +62,7 @@ def hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
 
     nao, nmo = mo_coeff.shape
     mocc = mo_coeff[:,mo_occ>0]
+    mo_e = mo_energy[mo_occ>0]
     s1a = -mol.intor('int1e_ipovlp', comp=3)
 
     aoslices = mol.aoslice_by_atom()
@@ -70,16 +71,15 @@ def hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
         s1ao = numpy.zeros((3,nao,nao))
         s1ao[:,p0:p1] += s1a[:,p0:p1]
         s1ao[:,:,p0:p1] += s1a[:,p0:p1].transpose(0,2,1)
-        s1oo = numpy.einsum('xpq,pi,qj->xij', s1ao, mocc, mocc)
+        # Contract with mocc once for each atom rather than for each pair of atoms
+        s1mo = lib.einsum('xpq,qi->xpi', s1ao, mocc)
+        s1oo = lib.einsum('xpj,pi->xij', s1mo, mocc)
+        h1mo = lib.einsum('xpq,qi->xpi', h1ao[ia], mocc) - s1mo * mo_e
 
         for j0 in range(i0+1):
             ja = atmlst[j0]
-            q0, q1 = aoslices[ja][2:]
 # *2 for double occupancy, *2 for +c.c.
-            dm1 = numpy.einsum('ypi,qi->ypq', mo1[ja], mocc)
-            de2[i0,j0] += numpy.einsum('xpq,ypq->xy', h1ao[ia], dm1) * 4
-            dm1 = numpy.einsum('ypi,qi,i->ypq', mo1[ja], mocc, mo_energy[mo_occ>0])
-            de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1ao, dm1) * 4
+            de2[i0,j0] += numpy.einsum('xpi,ypi->xy', h1mo, mo1[ja]) * 4
             de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1oo, mo_e1[ja]) * 2
 
         for j0 in range(i0):

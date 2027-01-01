@@ -77,19 +77,17 @@ def hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
         s1ao = numpy.zeros((3,nao,nao))
         s1ao[:,p0:p1] += s1a[:,p0:p1]
         s1ao[:,:,p0:p1] += s1a[:,p0:p1].transpose(0,2,1)
-        s1ooa = numpy.einsum('xpq,pi,qj->xij', s1ao, mocca, mocca)
-        s1oob = numpy.einsum('xpq,pi,qj->xij', s1ao, moccb, moccb)
+        # Contract with mocc once for each atom rather than for each pair of atoms
+        s1moa = lib.einsum('xpq,qi->xpi', s1ao, mocca)
+        s1mob = lib.einsum('xpq,qi->xpi', s1ao, moccb)
+        s1ooa = lib.einsum('xpj,pi->xij', s1moa, mocca)
+        s1oob = lib.einsum('xpj,pi->xij', s1mob, moccb)
+        h1moa = lib.einsum('xpq,qi->xpi', h1aoa[ia], mocca) - s1moa * mo_ea
+        h1mob = lib.einsum('xpq,qi->xpi', h1aob[ia], moccb) - s1mob * mo_eb
 
         for j0, ja in enumerate(atmlst[:i0+1]):
-            q0, q1 = aoslices[ja][2:]
-            dm1a = numpy.einsum('ypi,qi->ypq', mo1a[ja], mocca)
-            dm1b = numpy.einsum('ypi,qi->ypq', mo1b[ja], moccb)
-            de2[i0,j0] += numpy.einsum('xpq,ypq->xy', h1aoa[ia], dm1a) * 2
-            de2[i0,j0] += numpy.einsum('xpq,ypq->xy', h1aob[ia], dm1b) * 2
-            dm1a = numpy.einsum('ypi,qi,i->ypq', mo1a[ja], mocca, mo_ea)
-            dm1b = numpy.einsum('ypi,qi,i->ypq', mo1b[ja], moccb, mo_eb)
-            de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1ao, dm1a) * 2
-            de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1ao, dm1b) * 2
+            de2[i0,j0] += numpy.einsum('xpi,ypi->xy', h1moa, mo1a[ja]) * 2
+            de2[i0,j0] += numpy.einsum('xpi,ypi->xy', h1mob, mo1b[ja]) * 2
             de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1ooa, mo_e1a[ja])
             de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1oob, mo_e1b[ja])
 
