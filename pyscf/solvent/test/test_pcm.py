@@ -17,6 +17,7 @@ import unittest
 import numpy
 import numpy as np
 from pyscf import scf, gto, solvent, mcscf, cc, dft
+from pyscf.data import radii
 from pyscf.solvent import ddcosmo, pcm
 
 def setUpModule():
@@ -432,6 +433,15 @@ class NamedSolvent(unittest.TestCase):
         cm_ref.lebedev_order = 29
         e_ref = scf.RHF(mol0).PCM(cm_ref).kernel()
         self.assertAlmostEqual(e_tot, e_ref, 12)
+
+    def test_barium_radius(self):
+        # Mantina et al., J. Phys. Chem. A 2009, 113, 5806, doi:10.1021/jp8111556
+        self.assertAlmostEqual(radii.VDW[56] * radii.BOHR, 2.68, 9)
+
+    def test_uff_helium_radius(self):
+        # Half of the UFF distance 2.362 of He4+4 (Rappe et al. 1992, as given
+        # in the parameter files of RDKit and Open Babel)
+        self.assertAlmostEqual(radii.UFF[2] * radii.BOHR, 1.181, 9)
 
     def test_solvent_name_in_constructor(self):
         e_tot = scf.RHF(mol0).PCM('acetonitrile').kernel()
