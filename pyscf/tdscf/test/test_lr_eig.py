@@ -103,6 +103,16 @@ class KnownValues(unittest.TestCase):
         self.assertTrue(converged[0])
         self.assertAlmostEqual(energy[0], 0.9991663794740591, 12)
 
+    def test_eigh_keeps_all_initial_guess(self):
+        # The guess for the lowest root is the last of the guess vectors
+        hdiag = numpy.array([4.0, 3.0, 2.0, 1.0])
+        converged, energy = _lr_eig.eigh(
+            lambda x: x * hdiag, numpy.eye(4), lambda dx, e: dx, nroots=1,
+            pick=lambda w, v, nroots, envs: (w, v, numpy.arange(w.size)),
+            verbose=logger.Logger(sys.stdout, logger.QUIET))[:2]
+        self.assertTrue(converged[0])
+        self.assertAlmostEqual(energy[0], 1.0, 12)
+
 
 if __name__ == '__main__':
     unittest.main()
