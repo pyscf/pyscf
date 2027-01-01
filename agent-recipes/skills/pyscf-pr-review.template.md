@@ -36,8 +36,6 @@ State any material review or validation gaps.
   shapes, units, and limitations where relevant.
 - Explain intentional changes to public behavior and provide migration guidance
   when replacing an existing API.
-- Flag comments and docstrings that are verbose, vague, or hard to read.
-- Check that explanations are accurate, useful, and not redundant with the code.
 
 ## Reuse and duplication
 
@@ -55,22 +53,21 @@ State any material review or validation gaps.
 
 ## Implementation and behavior
 
-- Check for side effects on existing functions or objects. Intentional mutations
-  need clear documentation, comments, or warnings as appropriate. Prefer fixing
-  accidental side effects to merely adding a comment.
+- Check for unintended changes to shared state and verify that intentional
+  mutations are documented.
 - Determine whether scanners are affected. If so, inspect `reset` and verify
   that cached state is handled properly.
 - Check initialization paths, particularly supplied intermediates that bypass
   an ordinary setup step.
-- When rejecting an unsupported feature or option combination, provide an error
-  message that clearly identifies the limitation.
-- Remove debugging code accidentally left in the contribution, such as
-  breakpoints and temporary diagnostic output.
-- Tie requests for guards or recovery to concrete failure modes in supported
-  use cases. Prefer validation at the appropriate boundary and trust established
-  internal invariants. Avoid redundant checks and speculative handling of extreme
-  corner cases unless relevant to the task or supported use cases. Retain checks
-  needed to prevent concrete correctness or safety failures.
+- Accept an unsupported input or option combination if the normal call path
+  stops early with a clear error.
+- Check that new guards, fallbacks, helpers, and compatibility layers address
+  a supported use case, a demonstrated failure, or a concrete correctness or
+  safety risk. Apply the same standard when requesting changes.
+- Check that validation occurs at the boundary that owns the check. Trust
+  invariants established during initialization. Flag redundant checks in
+  internal code and hot loops, mutation tracking for hypothetical misuse,
+  and speculative recovery paths. Preserve required safeguards.
 - Prefer a clear failure to a silent fallback. Check that operations that cannot
   meet their contract propagate errors or raise informative exceptions instead
   of silently substituting defaults, results, or alternative algorithms.
@@ -93,8 +90,6 @@ State any material review or validation gaps.
 
 ## Human readability
 
-- Check that a reader familiar with the method can understand the code.
-  Suggest breaking complicated expressions into understandable steps where useful.
 - Prefer direct setup and assertions with one focused behavior per test. Flag
   nested loops mixing methods, options, or behaviors when they obscure the case;
   suggest separate, descriptive tests instead. Simple loops or parameterization
@@ -113,7 +108,11 @@ State any material review or validation gaps.
   and that a bug fix has a regression test exercising the failure. Expected
   results should be independent of the implementation. Flag assertions about
   internal details or data layout unless they are part of an important contract.
-  Request missing tests for realistic failures, not branch coverage for its own sake.
+  Request missing tests for realistic workflows, concrete failures, and
+  meaningful numerical or algorithmic boundaries. Avoid coverage-only requests.
+- Before treating a failing test as a bug, verify that the scenario is
+  supported. Never request a broader production contract merely to make
+  a test pass.
 - Prefer small, representative, deterministic systems and minimal mocking. Mocking
   should isolate a needed dependency while keeping the behavior under test real.
   Question artificial states created only to reach code. Suggest simplifying,
@@ -122,6 +121,8 @@ State any material review or validation gaps.
 - Match test complexity to behavioral risk. Flag fixtures, factories, helper
   layers, or parameter matrices that do not materially simplify meaningful tests.
   Avoid exhaustive combinations of methods and options without a concrete reason.
+- Compare accepted public options and aliases with existing implementations,
+  callers, and tests.
 
 ## PR context
 

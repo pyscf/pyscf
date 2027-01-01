@@ -13,10 +13,8 @@ and validation proportional to the change; apply the guidance below where releva
 
 ## Implementation
 
-- PySCF favors compact scientific code. Keep implementations concise while
-  making algorithmic steps and numerical assumptions clear.
-- Follow nearby code when conventions differ, unless changing the style is
-  part of the task.
+- Follow local conventions for compact scientific code while keeping
+  algorithmic steps and numerical assumptions clear.
 - Make the smallest complete change that solves the problem. Avoid unrelated
   cleanup, renaming, or reformatting. Refactor existing helpers substantially
   only when the task requires it, and explain why a localized change is
@@ -43,10 +41,17 @@ and validation proportional to the change; apply the guidance below where releva
   defaults when consistent with the surrounding class. Extensions such as
   gpu4pyscf may reuse PySCF methods without running the corresponding PySCF
   `__init__` method to initialize attributes.
-- Prefer validation at the appropriate boundary and trust established internal
-  invariants. Avoid redundant checks and speculative handling of extreme corner
-  cases unless relevant to the task or supported use cases. Retain checks needed
-  to prevent concrete correctness or safety failures.
+- Add guards, fallbacks, or compatibility layers only when needed for a
+  supported use case, a demonstrated failure, or a concrete correctness or
+  safety risk. Avoid speculative generalization.
+- Validate inputs at the boundary that owns the check. Trust invariants
+  established during initialization throughout internal code and hot loops.
+  Avoid repeated checks, mutation tracking, and recovery paths for hypothetical
+  misuse. Preserve required safeguards.
+- It is acceptable to leave features or option combinations unsupported.
+  Prefer failing early with a clear error over complicating the implementation
+  to accommodate every possible case. If the normal call path already fails
+  early and clearly, do not add redundant checks.
 - Prefer a clear failure to a silent fallback. If an operation cannot meet its
   contract, let the error propagate or raise an informative exception.
 
@@ -54,15 +59,17 @@ and validation proportional to the change; apply the guidance below where releva
 
 - Follow the repository's formatting and lint configuration, which permits
   compact conventions. Do not mechanically apply generic PEP 8 formatting.
-- Break long numerical calls and Boolean expressions at logical boundaries,
-  matching the surrounding continuation-line indentation.
 
 ## Test value and readability
 
-- Test meaningful scientific results, supported behavior, and concrete regressions.
+- Test scientific results, realistic workflows, concrete regressions, and
+  meaningful numerical or algorithmic boundaries.
   Use independent expected results rather than duplicating implementation logic.
   Avoid tests added solely for coverage. Assert internal details or data layout
   only when they are part of an important behavioral contract.
+- A failing test alone does not establish a bug. First check whether the
+  scenario is supported. Never expand the production contract merely to
+  satisfy a test.
 - Use small, representative systems and minimal mocking. Mock a dependency only
   when needed to isolate meaningful behavior; keep that behavior real. Avoid
   artificial states created only to reach code. Reuse or extend existing tests
@@ -73,11 +80,9 @@ and validation proportional to the change; apply the guidance below where releva
   nested loops mixing methods, options, or behaviors when they obscure the case;
   use separate, descriptive tests instead. Simple loops or parameterization are
   useful for closely related cases; accept repetition for clarity.
-- Make the setup, behavior, and expected result clear without tracing helper
-  layers. Use descriptive names and distinguish actual and expected results.
-  Make assertion failures explain what went wrong and identify the failing case
-  in loops or parameterized tests. Briefly explain non-obvious scientific setups,
-  regressions, reference values, and tolerances.
+- Make assertion failures identify the failing case in loops or parameterized
+  tests. Briefly explain non-obvious scientific setups, regressions, reference
+  values, and tolerances.
 - Match test complexity to behavioral risk. Introduce fixtures, factories, or
   helpers only when they materially simplify meaningful tests. Avoid building a
   test framework for a small change or exhaustive method/option combinations
@@ -87,9 +92,8 @@ and validation proportional to the change; apply the guidance below where releva
 
 - Treat functions and classes listed in a module's `__all__` as public APIs.
   Absence from `__all__` does not by itself make an API private.
-- Give public APIs clear docstrings describing their purpose, inputs, outputs,
-  and important parameters, attributes, and defaults. Explain shapes, units,
-  and limitations where relevant.
+- Document relevant shapes, units, defaults, and limitations in public API
+  docstrings.
 - Keep internal docstrings brief, but explain non-obvious assumptions and contracts.
 - Update documentation when changing parameters, return values, supported
   shapes, symmetry, units, or public behavior.
@@ -100,3 +104,14 @@ and validation proportional to the change; apply the guidance below where releva
 - Prefer concrete explanations over abstract or formal language.
 - Explain why code works a certain way, not what is already obvious.
 - Document non-obvious assumptions, numerical conventions, and edge cases.
+
+## Commit messages
+
+- Write an imperative title describing the concrete fix or behavior, not the
+  implementation technique.
+- Use a short body explaining what was wrong and how the change corrects it.
+  Include technical details only when they establish the mechanism or scope.
+- Avoid work logs, file inventories, generic claims, and unsupported claims about
+  concurrency, performance, or validation.
+- Mention tests or limitations only when they materially help explain the change
+  or repository instructions require them.
