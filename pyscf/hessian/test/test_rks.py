@@ -429,6 +429,31 @@ class KnownValues(unittest.TestCase):
                 expected[numpy.ix_(atom_idx,atom_idx)] = real_mf.Hessian().get_dispersion()
                 numpy.testing.assert_allclose(mf.Hessian().get_dispersion(), expected, atol=1e-10, rtol=0)
 
+    def test_vxc_deriv1_inactive_orbitals(self):
+        # The molecules are separated along x because grids are sorted by x first.
+        # In most blocks, all orbitals of one molecule are negligible.
+        mol = gto.M(atom='''
+            O 0 0     0; H 0 -.757   .587; H 0 .757   .587
+            O 12 0    0; H 12 -.757  .587; H 12 .757  .587''',
+            basis='6-31g', spin=0)
+        h1e = mol.intor('int1e_kin') + mol.intor('int1e_nuc')
+        for xc, ref in (('svwn', -3.3256838814502), ('b88,p86', -3.3484049260666),
+                        ('tpss', -3.1872714910371)):
+            mf = dft.KS(mol, xc=xc)
+            mf.grids.level = 1
+            mo_energy, mo_coeff = mf.eig(h1e, mol.intor('int1e_ovlp'))
+            mo_occ = mf.get_occ(mo_energy, mo_coeff)
+            v1 = rks_hess._get_vxc_deriv1(mf.Hessian(), mo_coeff, mo_occ, 2000)
+            self.assertAlmostEqual(lib.fp(numpy.array(v1)), ref, 6)
+            # Compare to the results without removing any orbitals
+            mf._numint.fxc_ao_cutoff = -1
+            v0 = rks_hess._get_vxc_deriv1(mf.Hessian(), mo_coeff, mo_occ, 2000)
+            self.assertAlmostEqual(abs(numpy.array(v1)-numpy.array(v0)).max(), 0, 11)
+            # The response of the XC potential disappears without any orbitals
+            mf._numint.fxc_ao_cutoff = 1e9
+            v0 = rks_hess._get_vxc_deriv1(mf.Hessian(), mo_coeff, mo_occ, 2000)
+            self.assertTrue(abs(numpy.array(v1)-numpy.array(v0)).max() > 1e-2)
+
 
 if __name__ == "__main__":
     print("Full Tests for RKS Hessian")
