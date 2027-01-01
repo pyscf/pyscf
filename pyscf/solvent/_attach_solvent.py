@@ -499,7 +499,10 @@ class CASCIWithSolvent(_Solvation):
             # potential.  v_solvent is added in this place to take accounts the
             # effects of solvent. Its contribution is duplicated and it
             # should be removed from the total energy.
-            hcore += self.with_solvent.v
+            hcore = hcore + self.with_solvent.v
+        if 'UCASCI' in [c.__name__ for c in self.__class__.__mro__]:
+            # UCASCI.get_hcore returns one hcore for each spin
+            return (hcore, hcore)
         return hcore
 
     def kernel(self, mo_coeff=None, ci0=None, verbose=None):
@@ -515,7 +518,10 @@ class CASCIWithSolvent(_Solvation):
         def casci_iter_(ci0, log):
             # self.e_tot, self.e_cas, and self.ci are updated in the call
             # to super().kernel
-            e_tot, e_cas, ci0 = mc_base_kernel(mo_coeff, ci0, log)[:3]
+            if 'UCASCI' in [c.__name__ for c in self.__class__.__mro__]:
+                e_tot, e_cas, ci0 = mc_base_kernel(mo_coeff, ci0)[:3]
+            else:
+                e_tot, e_cas, ci0 = mc_base_kernel(mo_coeff, ci0, log)[:3]
 
             if isinstance(self.e_cas, (float, numpy.number)):
                 dm = self.make_rdm1(ci=ci0)
