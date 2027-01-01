@@ -215,6 +215,51 @@ class KnownValues(unittest.TestCase):
         e, fcivec = fci.direct_spin1.kernel(h1, h2, norb, nelec, nroots=nroots, davidson_only=True)
         self.assertAlmostEqual(e[0], -2, 9)
 
+    def test_degenerate_disconnected_ground_state(self):
+        # Two identical non-interacting Hubbard dimers (t=1, U=4) at N=(2,1):
+        # exact ground state is E(1) + E(2) = -1 + (2 - 2*sqrt(2)) (2-fold degenerate).
+        # Previously Davidson fell through from pspace due to degeneracy and
+        # converged to the excited root -1.0.
+        norb = 4
+        nelec = (2, 1)
+        h1 = numpy.zeros((norb, norb))
+        h1[0, 1] = h1[1, 0] = -1.0
+        h1[2, 3] = h1[3, 2] = -1.0
+        eri = numpy.zeros((norb, norb, norb, norb))
+        for i in range(norb):
+            eri[i, i, i, i] = 4.0
+
+        e_ref = 1.0 - 2.0 * numpy.sqrt(2.0)
+        sol = fci.direct_spin1.FCI()
+        e, c = sol.kernel(h1, eri, norb, nelec)
+        self.assertTrue(sol.converged)
+        self.assertAlmostEqual(e, e_ref, 9)
+        h2e = sol.absorb_h1e(h1, eri, norb, nelec, .5)
+        hc = sol.contract_2e(h2e, c, norb, nelec)
+        self.assertLess(numpy.linalg.norm(hc - e * c), 1e-8)
+
+    def test_pspace_fallback_separated_h2_cation(self):
+        # Two stretched, well-separated H2 molecules with total charge +1 (nelec=(2,1)):
+        # test both full-space (pspace_size >= civec_size) and partial-space
+        # (pspace_size < civec_size) recovery from an excited Davidson root.
+        mol_sto = gto.M(
+            atom='H 0 0 0; H 0 0 2.0; H 20 0 0; H 20 0 2.0',
+            basis='sto-3g', charge=1, spin=1, symmetry=False, verbose=0)
+        mf_sto = scf.ROHF(mol_sto).run()
+        e1, _ = fci.FCI(mf_sto).kernel()
+        e_ref, _ = fci.FCI(mf_sto).kernel(nroots=5)
+        self.assertAlmostEqual(e1, e_ref[0], 9)
+
+        mol_631 = gto.M(
+            atom='H 0 0 0; H 0 0 2.0; H 20 0 0; H 20 0 2.0',
+            basis='6-31g', charge=1, spin=1, symmetry=False, verbose=0)
+        mf_631 = scf.ROHF(mol_631).run()
+        sol = fci.FCI(mf_631)
+        e_part, _ = sol.kernel(pspace_size=100)
+        e_part_ref, _ = fci.FCI(mf_631).kernel(nroots=5)
+        self.assertTrue(sol.converged)
+        self.assertAlmostEqual(e_part, e_part_ref[0], 8)
+
 
 if __name__ == "__main__":
     print("Full Tests for spin1")

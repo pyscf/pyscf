@@ -679,6 +679,8 @@ def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
         log.warn('Not enough memory for FCI solver. '
                  'The minimal requirement is %.0f MB', civec_size*60e-6)
 
+    pspace_e0 = None
+    pspace_v0 = None
     if pspace_size >= civec_size and ci0 is None and not davidson_only:
         if nroots > 1:
             nroots = min(civec_size, nroots)
@@ -691,6 +693,11 @@ def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
             civec = numpy.empty(civec_size)
             civec[addr] = pv[:,0]
             return pw[0]+ecore, civec
+    if (pw is not None and pspace_size > 0 and ci0 is None
+            and not davidson_only and nroots == 1 and hop is None
+            and 'pick' not in kwargs):
+        pspace_e0 = pw[0]
+        pspace_v0 = pv[:,0].copy()
     pw = pv = h0 = None
 
     if sym_idx is None:
@@ -744,6 +751,25 @@ def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
                        max_cycle=max_cycle, max_space=max_space, nroots=nroots,
                        max_memory=max_memory, verbose=log, follow_state=True,
                        tol_residual=tol_residual, **kwargs)
+        if pspace_e0 is not None and e > pspace_e0 + max(tol, 1e-9):
+            log.debug('Davidson energy %.12g exceeds pspace ground-state '
+                      'bound %.12g; falling back to pspace ground state.',
+                      e, pspace_e0)
+            c0 = numpy.zeros(civec_size, dtype=pspace_v0.dtype)
+            c0[addr] = pspace_v0
+            if pspace_size >= civec_size:
+                fci.converged = True
+                return pspace_e0+ecore, c0
+            prev_converged = fci.converged
+            e2, c2 = fci.eig(hop, [c0], precond, tol=tol, lindep=lindep,
+                             max_cycle=max_cycle, max_space=max_space,
+                             nroots=nroots, max_memory=max_memory,
+                             verbose=log, follow_state=True,
+                             tol_residual=tol_residual, **kwargs)
+            if e2 < e:
+                e, c = e2, c2
+            else:
+                fci.converged = prev_converged
     return e+ecore, c
 
 def make_pspace_precond(hdiag, pspaceig, pspaceci, addr, level_shift=0):
