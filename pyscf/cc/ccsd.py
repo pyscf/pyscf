@@ -1599,8 +1599,13 @@ class CCSD(CCSDBase):
                                   with_frozen=with_frozen, with_dm1=with_dm1)
 
     def density_fit(self, auxbasis=None, with_df=None):
-        from pyscf.cc import dfccsd
-        mycc = dfccsd.RCCSD(self._scf, self.frozen, self.mo_coeff, self.mo_occ)
+        if numpy.iscomplexobj(self.mo_coeff):
+            # complex orbitals are supported by the rccsd-based DF code only
+            from pyscf.cc import dfrccsd
+            mycc = dfrccsd.RCCSD(self._scf, self.frozen, self.mo_coeff, self.mo_occ)
+        else:
+            from pyscf.cc import dfccsd
+            mycc = dfccsd.RCCSD(self._scf, self.frozen, self.mo_coeff, self.mo_occ)
         if with_df is not None:
             mycc.with_df = with_df
         if mycc.with_df.auxbasis != auxbasis:
