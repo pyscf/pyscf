@@ -671,6 +671,45 @@ He GTH-BLYP-q2 GTH-BLYP
         self.assertEqual(pp[4], (0, 'SOC'))
         self.assertEqual(len(pp), 5)
 
+    def test_sto_ng_scaling(self):
+        # In STO-NG each shell is one normalized fit to a Slater function, and
+        # its exponents are scaled by zeta**2. From Y to Cd the fits are the same.
+        nb = gto.basis.load('sto3g', 'Nb')
+        for symb in ('Y', 'Zr', 'Nb', 'Mo', 'Tc', 'Ru', 'Rh', 'Pd', 'Ag', 'Cd'):
+            basis = gto.basis.load('sto3g', symb)
+            self.assertEqual([b[0] for b in basis], [0]*5 + [1]*4 + [2]*2)
+            for shell, shell_nb in zip(basis, nb):
+                l = shell[0]
+                e, c = numpy.array(shell[1:]).T
+                e_nb = numpy.array(shell_nb[1:])[:,0]
+                numpy.testing.assert_allclose(e/e[0], e_nb/e_nb[0], rtol=1e-6, err_msg=f'{symb} l={l}')
+                c = c * gto.gto_norm(l, e)
+                norm = numpy.einsum('i,j,ij', c, c, gto.gaussian_int(l*2+2, e[:,None]+e))
+                self.assertAlmostEqual(norm, 1, 6, msg=f'{symb} l={l}')
+
+        # These shells shrink with the nuclear charge: 1s to 4s and 3d, and 4d
+        core = [[gto.basis.load('sto3g', symb)[i][1][0] for i in (0, 1, 2, 3, 9)]
+                for symb in ('Sr', 'Y', 'Zr', 'Nb')]
+        self.assertTrue((numpy.diff(core, axis=0) > 0).all())
+        e_4d = [gto.basis.load('sto3g', symb)[10][1][0] for symb in ('Y', 'Zr', 'Nb', 'Mo')]
+        self.assertTrue((numpy.diff(e_4d) > 0).all(), e_4d)
+
+        # STO-3G and STO-6G have the same zeta, so the ratio of Mg to Na is the same
+        def ratio(basis):
+            mg, na = [numpy.array([b[1:] for b in gto.basis.load(basis, symb)])[:,:,0]
+                      for symb in ('Mg', 'Na')]
+            return mg / na
+        ratio_3g = ratio('sto3g')[:,:1]
+        self.assertEqual(ratio_3g.shape, (5, 1))
+        self.assertAlmostEqual(ratio_3g[0,0], (11.59/10.61)**2, 5)  # zeta of 1s
+        numpy.testing.assert_allclose(ratio('sto6g'), ratio_3g.repeat(6, axis=1), rtol=1e-5)
+
+    def test_321g_cu_outer_shell(self):
+        # The outermost exponent of Cu lies midway between those of Ni and Zn
+        ni, cu, zn = [min(e_c[0] for b in gto.basis.load('321g', symb) for e_c in b[1:])
+                      for symb in ('Ni', 'Cu', 'Zn')]
+        self.assertAlmostEqual(cu / (ni*zn)**.5, 1, 2)
+
 if __name__ == "__main__":
     print("test basis module")
     unittest.main()
