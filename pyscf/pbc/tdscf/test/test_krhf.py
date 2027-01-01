@@ -198,6 +198,33 @@ class WaterBigBox(unittest.TestCase):
         self.kernel(tdscf.KTDHF, moltdscf.TDHF, singlet=False)
 
 
+class DiamondMissingRoots(unittest.TestCase):
+    def test_tda_nstates1(self):
+        # Issue #3755: the guess with only the lowest gaps missed the lowest state
+        cell = gto.Cell()
+        cell.verbose = 0
+        cell.atom = 'C 0 0 0; C 0.8925000000 0.8925000000 0.8925000000'
+        cell.a = '''
+        1.7850000000 1.7850000000 0.0000000000
+        0.0000000000 1.7850000000 1.7850000000
+        1.7850000000 0.0000000000 1.7850000000
+        '''
+        cell.pseudo = 'gth-hf-rev'
+        cell.basis = {'C': [[0, (0.8, 1.0)],
+                            [1, (1.0, 1.0)]]}
+        cell.precision = 1e-10
+        cell.build()
+        kpts = cell.make_kpts((2,2,1))
+        mf = scf.KRHF(cell, kpts=kpts).rs_density_fit(auxbasis='weigend').run()
+        td = tdscf.KTDA(mf).run(nstates=1)
+        a, _ = td.get_ab()
+        n = a.shape[0] * a.shape[1] * a.shape[2]
+        eref = np.linalg.eigvalsh(a.reshape(n, n))[0]
+        self.assertTrue(td.converged[0][0])
+        self.assertAlmostEqual(td.e[0][0], eref, 6)
+        self.assertAlmostEqual(td.e[0][0] * unitev, 12.28926582, 4)
+
+
 if __name__ == "__main__":
     print("Full Tests for krhf-TDA and krhf-TDHF")
     unittest.main()

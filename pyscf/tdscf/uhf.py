@@ -703,7 +703,7 @@ class TDA(TDBase):
         e_ia_a = mo_energy[0][viridxa] - mo_energy[0][occidxa,None]
         e_ia_b = mo_energy[1][viridxb] - mo_energy[1][occidxb,None]
         nov = e_ia_a.size + e_ia_b.size
-        nstates = min(nstates, nov)
+        nstates = self._init_guess_nstates(nstates, nov)
 
         if (wfnsym is not None or return_symmetry) and mf.mol.symmetry:
             x_sym_a, x_sym_b = _get_x_sym_table(self)

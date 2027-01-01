@@ -103,6 +103,94 @@ class KnownValues(unittest.TestCase):
         self.assertTrue(converged[0])
         self.assertAlmostEqual(energy[0], 0.9991663794740591, 12)
 
+    def test_eigh_keeps_whole_initial_guess(self):
+        # Issue #3757: eigh truncated the initial guess to space_inc vectors.
+        # The lowest state is the last guess vector and cannot be reached from
+        # the others, because the matrix is diagonal.
+        a = numpy.diag(numpy.arange(1.0, 11.0))
+        x0 = numpy.eye(10)[5::-1]
+
+        def precond(dx, energy):
+            return dx
+
+        def pick(w, v, nroots, envs):
+            return w, v, numpy.arange(w.size)
+
+        converged, energy, _ = _lr_eig.eigh(
+            lambda x: numpy.asarray(x).dot(a), x0, precond, nroots=1,
+            tol_residual=1e-9, pick=pick,
+            verbose=logger.Logger(sys.stdout, logger.QUIET))
+
+        self.assertTrue(converged[0])
+        self.assertAlmostEqual(energy[0], 1.0, 12)
+
+    def test_large_initial_guess_expands_workspace_or_raises_memory_error(self):
+        # When len(x0) exceeds the default max_space, eig/real_eig must expand
+        # workspace if it fits max_memory, and eigh/eig/real_eig must raise
+        # MemoryError before the first matvec if it exceeds max_memory.
+        n = 500
+        n_guess = 50
+        diag_a = numpy.concatenate([[1.0], numpy.full(n - 1, 2.0)])
+        x0_td = numpy.zeros((n_guess, 2 * n))
+        x0_td[:, :n_guess] = numpy.eye(n_guess)
+        x0_tda = numpy.zeros((n_guess, n))
+        x0_tda[:, :n_guess] = numpy.eye(n_guess)
+
+        def aop_td(x):
+            x = numpy.asarray(x)
+            return numpy.hstack([x[:, :n] * diag_a, -x[:, n:] * diag_a])
+
+        def precond(dx, energy):
+            return dx
+
+        def pick_pos(w, v, nroots, envs):
+            idx = numpy.where(w.real > 1e-3)[0]
+            order = idx[numpy.argsort(w[idx].real)]
+            return w[order].real, v[:, order].real, order
+
+        # max_memory=2.0 MB gives initial max_space=42 < n_guess=50 in both
+        # real_eig and eig, exercising workspace expansion.
+        conv, e, _ = _lr_eig.real_eig(
+            aop_td, x0_td, precond, nroots=1, tol_residual=1e-9,
+            max_memory=2.0, verbose=logger.Logger(sys.stdout, logger.QUIET))
+        self.assertTrue(conv[0])
+        self.assertAlmostEqual(e[0], 1.0, 12)
+
+        conv, e, _ = _lr_eig.eig(
+            aop_td, x0_td, precond, nroots=1, tol_residual=1e-9, pick=pick_pos,
+            max_memory=2.0, verbose=logger.Logger(sys.stdout, logger.QUIET))
+        self.assertTrue(conv[0])
+        self.assertAlmostEqual(e[0].real, 1.0, 12)
+
+        # Redundant guesses in eigh collapse via QR before the memory check.
+        x0_dup = numpy.repeat(x0_tda[:1], 100, axis=0)
+        conv, e, _ = _lr_eig.eigh(
+            lambda x: numpy.asarray(x) * diag_a, x0_dup, precond, nroots=1,
+            tol_residual=1e-9, pick=pick_pos, max_memory=0.05,
+            verbose=logger.Logger(sys.stdout, logger.QUIET))
+        self.assertTrue(conv[0])
+        self.assertAlmostEqual(e[0], 1.0, 12)
+
+        # Tiny max_memory: fails fast with MemoryError before first matvec
+        called = [0]
+        def fail_aop(x):
+            called[0] += 1
+            return aop_td(x)
+
+        with self.assertRaises(MemoryError):
+            _lr_eig.eigh(
+                fail_aop, x0_tda, precond, nroots=1, pick=pick_pos,
+                max_memory=0.5, verbose=logger.Logger(sys.stdout, logger.QUIET))
+        with self.assertRaises(MemoryError):
+            _lr_eig.eig(
+                fail_aop, x0_td, precond, nroots=1, pick=pick_pos,
+                max_memory=0.5, verbose=logger.Logger(sys.stdout, logger.QUIET))
+        with self.assertRaises(MemoryError):
+            _lr_eig.real_eig(
+                fail_aop, x0_td, precond, nroots=1,
+                max_memory=0.5, verbose=logger.Logger(sys.stdout, logger.QUIET))
+        self.assertEqual(called[0], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

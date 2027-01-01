@@ -192,6 +192,7 @@ class KTDBase(TDBase):
         else:
             log.info('nstates = %d triplet', self.nstates)
         log.info('deg_eia_thresh = %.3e', self.deg_eia_thresh)
+        log.info('nguess_extra = %r', self.nguess_extra)
         log.info('kshift_lst = %s', self.kshift_lst)
         log.info('wfnsym = %s', self.wfnsym)
         log.info('conv_tol = %g', self.conv_tol)
@@ -296,7 +297,7 @@ class TDA(KTDBase):
                                    _get_e_ia(mo_energy, mo_occ, kconserv)] )
 
         nov = e_ia.size
-        nstates = min(nstates, nov)
+        nstates = self._init_guess_nstates(nstates, nov)
         e_threshold = numpy.partition(e_ia, nstates-1)[nstates-1]
         e_threshold += self.deg_eia_thresh
 

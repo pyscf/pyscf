@@ -135,7 +135,7 @@ def tearDownModule():
 
 class KnownValues(unittest.TestCase):
     def test_tda_singlet(self):
-        td = tdscf.TDA(mf).run(nstates=nstates)
+        td = tdscf.TDA(mf).run(nstates=nstates, conv_tol=1e-8)
         g1ref = tda_kernel(td.nuc_grad_method(), td.xy[2]) + mf.nuc_grad_method().kernel()
 
         tdg = td.nuc_grad_method().as_scanner()

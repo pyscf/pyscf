@@ -309,7 +309,7 @@ class TDA(KTDBase):
         e_ia = np.hstack([x.ravel() for x in (e_ia_a + e_ia_b)])
 
         nov = e_ia.size
-        nstates = min(nstates, nov)
+        nstates = self._init_guess_nstates(nstates, nov)
         e_threshold = np.partition(e_ia, nstates-1)[nstates-1]
         e_threshold += self.deg_eia_thresh
 

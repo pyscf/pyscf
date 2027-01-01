@@ -121,6 +121,58 @@ class KnownValues(unittest.TestCase):
         ref = [11.90287121, 11.90287121, 16.86054863]
         self.assertAlmostEqual(abs(td.e[:len(ref)] * 27.2114 - ref).max(), 0, 5)
 
+    def test_init_guess_missing_roots(self):
+        # Issue #3755: the lowest gap of formamide is pi->pi*, while the lowest
+        # state is n->pi*. A guess with the nstates lowest gaps missed it.
+        mol = gto.M(atom='''C -0.158  0.388 0; O -1.198 -0.247 0; N 1.076 -0.170 0
+                             H -0.150  1.486 0; H  1.180 -1.170 0; H 1.900  0.400 0''',
+                    basis='631g', symmetry=True, verbose=0)
+        mf = mol.RHF().run()
+        a, b = mf.TDA().get_ab()
+        nov = a.shape[0] * a.shape[1]
+        a = a.reshape(nov, nov)
+        b = b.reshape(nov, nov)
+        e_tda = np.linalg.eigvalsh(a)[0]
+        e_tdhf = np.sqrt(np.linalg.eigvals((a - b).dot(a + b)).real.min())
+        self.assertAlmostEqual(e_tda * 27.2114, 6.18328021, 5)
+
+        td = mf.TDA().run(nstates=1)
+        self.assertTrue(td.converged[0])
+        self.assertAlmostEqual(td.e[0], e_tda, 7)
+        td = mf.TDHF().run(nstates=1)
+        self.assertTrue(td.converged[0])
+        self.assertAlmostEqual(td.e[0], e_tdhf, 7)
+
+    def test_init_guess_large_deg_eia_thresh(self):
+        # Issue #3757: a large deg_eia_thresh must not drop the lowest states
+        mol = gto.M(atom='O 0 0 0.11779; H 0 0.75545 -0.47116; H 0 -0.75545 -0.47116',
+                    basis='sto-3g', verbose=0)
+        mf = mol.RHF().run()
+        e_ref = mf.TDA().run(nstates=3).e
+        td = mf.TDA().run(nstates=3, deg_eia_thresh=0.3)
+        self.assertAlmostEqual(abs(td.e - e_ref).max(), 0, 7)
+        a = mf.TDA().get_ab()[0]
+        nov = a.shape[0] * a.shape[1]
+        e_full = np.linalg.eigvalsh(a.reshape(nov, nov))[:3]
+        self.assertAlmostEqual(abs(td.e - e_full).max(), 0, 7)
+
+    def test_get_init_guess_nguess_extra(self):
+        mol = gto.M(atom='O 0 0 0.11779; H 0 0.75545 -0.47116; H 0 -0.75545 -0.47116',
+                    basis='sto-3g', verbose=0)
+        mf = mol.RHF().run()
+        td = mf.TDA()
+        self.assertEqual(len(td.get_init_guess(mf, 1)), 1 + td.nguess_extra)
+        td.nguess_extra = 0
+        self.assertEqual(len(td.get_init_guess(mf, 1)), 1)
+        # Never more vectors than particle-hole pairs
+        td.nguess_extra = 100
+        self.assertEqual(len(td.get_init_guess(mf, 1)), 10)
+        # Negative or non-integer values are rejected
+        for bad in (-1, -20, True, 1.5):
+            td.nguess_extra = bad
+            with self.assertRaises(ValueError):
+                td.get_init_guess(mf, 1)
+
 
 if __name__ == "__main__":
     print("Full Tests for rhf-TDA and rhf-TDHF")
