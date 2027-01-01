@@ -45,8 +45,6 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
     mol = hessobj.mol
     mf = hessobj.base
     ni = mf._numint
-    if mf.do_nlc():
-        raise NotImplementedError('RKS Hessian for NLC functional')
 
     if mo_energy is None: mo_energy = mf.mo_energy
     if mo_occ is None:    mo_occ = mf.mo_occ
@@ -67,6 +65,9 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
 
     mem_now = lib.current_memory()[0]
     max_memory = max(2000, mf.max_memory*.9-mem_now)
+    if mf.do_nlc():
+        enlc = rks_hess._get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory)
+        de2 += enlc[numpy.ix_(atmlst, atmlst)]
     de2 += rks_hess._get_exc_hess(hessobj, mo_coeff, mo_occ, atmlst, max_memory,
                                   uks_hess._get_exc_deriv2)
     t1 = log.timer_debug1('XC energy derivatives', *t1)
@@ -86,6 +87,11 @@ def make_h1(hessobj, mo_coeff, mo_occ, chkfile=None, atmlst=None, verbose=None):
     mem_now = lib.current_memory()[0]
     max_memory = max(2000, mf.max_memory*.9-mem_now)
     h1aoa, h1aob = uks_hess._get_vxc_deriv1(hessobj, mo_coeff, mo_occ, max_memory)
+    if mf.do_nlc():
+        vnlc = rks_hess._get_vnlc_deriv1(hessobj, mo_coeff, mo_occ, max_memory)
+        h1aoa += vnlc
+        h1aob += vnlc
+        vnlc = None
     for ia, h1, vj1, vk1 in df_uhf_hess._gen_jk(
             hessobj, mo_coeff, mo_occ, chkfile, atmlst, verbose, with_k=hybrid):
         f1 = h1 + vj1

@@ -33,7 +33,7 @@ to control CCSD calculation.
     conv_tol : float
         converge threshold.  Default is 1e-7.
     conv_tol_normt : float
-        converge threshold for norm(t1,t2).  Default is 1e-5.
+        converge threshold for norm(t1,t2).  Default is 1e-6.
     max_cycle : int
         max number of iterations.  Default is 50.
     diis_space : int

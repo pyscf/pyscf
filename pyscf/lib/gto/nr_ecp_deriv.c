@@ -330,6 +330,17 @@ static int _cart_factory(Function_cart intor_cart, double *out, int comp,
         return has_value;
 }
 
+// Zero the output block when the rinv atom carries no ECP shells
+static int _cart_zeros(double *out, int comp, int *dims, int *shls, int *bas)
+{
+        const int li = bas[ANG_OF+shls[0]*BAS_SLOTS];
+        const int lj = bas[ANG_OF+shls[1]*BAS_SLOTS];
+        const int di = (li+1) * (li+2) / 2 * bas[NCTR_OF+shls[0]*BAS_SLOTS];
+        const int dj = (lj+1) * (lj+2) / 2 * bas[NCTR_OF+shls[1]*BAS_SLOTS];
+        ECPscalar_distribute0(out, dims, comp, di, dj);
+        return 0;
+}
+
 int ECPscalar_iprinv_cart(double *out, int *dims, int *shls, int *atm, int natm,
                           int *bas, int nbas, double *env, ECPOpt *opt, double *cache)
 {
@@ -345,7 +356,7 @@ int ECPscalar_iprinv_cart(double *out, int *dims, int *shls, int *atm, int natm,
                 int *ecpbas = bas + ((int)env[AS_ECPBAS_OFFSET])*BAS_SLOTS;
                 int shl_id = _one_shell_ecpbas(&necpbas, atm_id, atm, natm, bas, nbas, env);
                 if (shl_id < 0) {
-                        return 0;
+                        return _cart_zeros(out, 3, dims, shls, bas);
                 }
                 ecpbas += shl_id * BAS_SLOTS;
                 ECPOpt opt1;
@@ -417,6 +428,16 @@ static int _sph_factory(Function_cart intor_cart, double *out, int comp,
         return has_value;
 }
 
+static int _sph_zeros(double *out, int comp, int *dims, int *shls, int *bas)
+{
+        const int li = bas[ANG_OF+shls[0]*BAS_SLOTS];
+        const int lj = bas[ANG_OF+shls[1]*BAS_SLOTS];
+        const int di = (li*2+1) * bas[NCTR_OF+shls[0]*BAS_SLOTS];
+        const int dj = (lj*2+1) * bas[NCTR_OF+shls[1]*BAS_SLOTS];
+        ECPscalar_distribute0(out, dims, comp, di, dj);
+        return 0;
+}
+
 int ECPscalar_iprinv_sph(double *out, int *dims, int *shls, int *atm, int natm,
                           int *bas, int nbas, double *env, ECPOpt *opt, double *cache)
 {
@@ -432,7 +453,7 @@ int ECPscalar_iprinv_sph(double *out, int *dims, int *shls, int *atm, int natm,
                 int *ecpbas = bas + ((int)env[AS_ECPBAS_OFFSET])*BAS_SLOTS;
                 int shl_id = _one_shell_ecpbas(&necpbas, atm_id, atm, natm, bas, nbas, env);
                 if (shl_id < 0) {
-                        return 0;
+                        return _sph_zeros(out, 3, dims, shls, bas);
                 }
                 ecpbas += shl_id * BAS_SLOTS;
                 ECPOpt opt1;
@@ -574,7 +595,7 @@ int ECPscalar_ipiprinv_cart(double *out, int *dims, int *shls, int *atm, int nat
                 int *ecpbas = bas + ((int)env[AS_ECPBAS_OFFSET])*BAS_SLOTS;
                 int shl_id = _one_shell_ecpbas(&necpbas, atm_id, atm, natm, bas, nbas, env);
                 if (shl_id < 0) {
-                        return 0;
+                        return _cart_zeros(out, 9, dims, shls, bas);
                 }
                 ecpbas += shl_id * BAS_SLOTS;
                 ECPOpt opt1;
@@ -618,7 +639,7 @@ int ECPscalar_ipiprinv_sph(double *out, int *dims, int *shls, int *atm, int natm
                 int *ecpbas = bas + ((int)env[AS_ECPBAS_OFFSET])*BAS_SLOTS;
                 int shl_id = _one_shell_ecpbas(&necpbas, atm_id, atm, natm, bas, nbas, env);
                 if (shl_id < 0) {
-                        return 0;
+                        return _sph_zeros(out, 9, dims, shls, bas);
                 }
                 ecpbas += shl_id * BAS_SLOTS;
                 ECPOpt opt1;
@@ -809,7 +830,7 @@ int ECPscalar_iprinvip_cart(double *out, int *dims, int *shls, int *atm, int nat
                 int *ecpbas = bas + ((int)env[AS_ECPBAS_OFFSET])*BAS_SLOTS;
                 int shl_id = _one_shell_ecpbas(&necpbas, atm_id, atm, natm, bas, nbas, env);
                 if (shl_id < 0) {
-                        return 0;
+                        return _cart_zeros(out, 9, dims, shls, bas);
                 }
                 ecpbas += shl_id * BAS_SLOTS;
                 ECPOpt opt1;
@@ -853,7 +874,7 @@ int ECPscalar_iprinvip_sph(double *out, int *dims, int *shls, int *atm, int natm
                 int *ecpbas = bas + ((int)env[AS_ECPBAS_OFFSET])*BAS_SLOTS;
                 int shl_id = _one_shell_ecpbas(&necpbas, atm_id, atm, natm, bas, nbas, env);
                 if (shl_id < 0) {
-                        return 0;
+                        return _sph_zeros(out, 9, dims, shls, bas);
                 }
                 ecpbas += shl_id * BAS_SLOTS;
                 ECPOpt opt1;

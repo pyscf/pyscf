@@ -243,9 +243,9 @@ class KnownValues(unittest.TestCase):
             eom = cc_obj.EOMEESinglet()
             eom.kernel(nroots=3)
             f = eom.oscillator_strength()
-            self.assertAlmostEqual(f[0], 0.0269427422, 6)
+            self.assertAlmostEqual(f[0], 0.0269425495, 6)
             self.assertAlmostEqual(f[1], 0, 9)
-            self.assertAlmostEqual(f[2], 0.0962189723, 6)
+            self.assertAlmostEqual(f[2], 0.0962183653, 6)
 
     def test_eomee_ccsd_singlet_analyze(self):
         mol = gto.M(atom=[[8 , (0. , 0.     , 0.)],

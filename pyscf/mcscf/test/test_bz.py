@@ -52,21 +52,23 @@ def tearDownModule():
 
 
 class KnownValues(unittest.TestCase):
-    def test_casci_4o4e(self):
-        mc = mcscf.CASCI(mf, 4, 4)
-        emc = mc.casci()[0]
-        self.assertAlmostEqual(emc, -230.6573122151, 7)
+    def test_casci_6o6e(self):
+        mc = mcscf.CASCI(mf, 6, 6)
+        mo = mc.sort_mo([17,20,21,22,23,30])
+        emc = mc.casci(mo)[0]
+        self.assertAlmostEqual(emc, -230.6819828660, 7)
 
     def test_casci_9o8e(self):
         mc = mcscf.CASCI(mf, 9, 8)
         emc = mc.casci()[0]
         self.assertAlmostEqual(emc, -230.6582147496, 7)
 
-    def test_mc2step_4o4e(self):
-        mc = mcscf.CASSCF(mf, 4, 4)
+    def test_mc2step_6o6e(self):
+        mc = mcscf.CASSCF(mf, 6, 6)
         mc.conv_tol = 1e-8
-        emc = mc.mc2step()[0]
-        self.assertAlmostEqual(emc, -230.66407828691274, 6)
+        mo = mc.sort_mo([17,20,21,22,23,30])
+        emc = mc.mc2step(mo)[0]
+        self.assertAlmostEqual(emc, -230.69789482607, 7)
 
     def test_mc2step_9o8e(self):
         mc = mcscf.CASSCF(mf, 9, 8)
@@ -75,11 +77,12 @@ class KnownValues(unittest.TestCase):
         emc = mc.mc2step(mo)[0]
         self.assertAlmostEqual(emc, -230.72211519779304, 6)
 
-    def test_mc1step_4o4e(self):
-        mc = mcscf.CASSCF(mf, 4, 4)
+    def test_mc1step_6o6e(self):
+        mc = mcscf.CASSCF(mf, 6, 6)
         mc.conv_tol = 1e-8
-        emc = mc.mc1step()[0]
-        self.assertAlmostEqual(emc, -230.66407828691274, 6)
+        mo = mc.sort_mo([17,20,21,22,23,30])
+        emc = mc.mc1step(mo)[0]
+        self.assertAlmostEqual(emc, -230.69789482607, 7)
 
     def test_mc1step_9o8e(self):
         mc = mcscf.CASSCF(mf, 9, 8)

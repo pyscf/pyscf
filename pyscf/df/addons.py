@@ -197,13 +197,7 @@ def make_auxbasis(mol, *, xc='HF', mp2fit=False):
             auxbasis = {a: default_auxbasis for a in uniq_atoms}
             logger.debug(mol, 'Default auxbasis %s is applied universally', default_auxbasis)
     elif isinstance(mol.basis, dict):
-        if 'default' in mol.basis:
-            default_basis = mol.basis['default']
-            _basis = {a: default_basis for a in uniq_atoms}
-            _basis.update(mol.basis)
-            del _basis['default']
-        else:
-            _basis = mol.basis
+        _basis = gto.mole._parse_default_basis(mol.basis, uniq_atoms)
     else:
         _basis = mol._basis or {}
 
@@ -272,17 +266,22 @@ def make_auxmol(mol, auxbasis=None):
         _basis = {a: auxbasis for a in uniq_atoms}
     else:
         assert isinstance(auxbasis, dict)
-        if 'default' in auxbasis:
-            uniq_atoms = {a[0] for a in mol._atom}
-            _basis = {a: auxbasis['default'] for a in uniq_atoms}
-            _basis.update(auxbasis)
-            del (_basis['default'])
-        else:
-            _basis = auxbasis
+        uniq_atoms = {a[0] for a in mol._atom}
+        _basis = gto.mole._parse_default_basis(auxbasis, uniq_atoms)
 
-    for key, val in _basis.items():
-        if val == 'autoaux' and key in mol._basis:
-            etb = _auto_aux_element(gto.charge(key), mol._basis[key])
+    for key, val in list(_basis.items()):
+        if val == 'autoaux':
+            symb = elements._atom_symbol(key)
+            # The orbital basis may be inherited without a 'default' entry.
+            obs = mol._basis.get(symb, mol._basis.get(_rm_digit(symb)))
+            if obs is None:
+                # With a default, actual labels were already materialized.
+                # An unused element alias has no unique orbital basis to fit.
+                if (isinstance(auxbasis, dict) and 'default' in auxbasis
+                        and symb not in uniq_atoms):
+                    del _basis[key]
+                continue
+            etb = _auto_aux_element(gto.charge(symb), obs)
             if etb:
                 for l, n, emin, beta in etb:
                     logger.info(mol, 'ETB for %s: l = %d, exps = %s * %g^n , n = 0..%d',

@@ -13,6 +13,10 @@ mol = gto.M(atom='''
             basis={'Na':'lanl2dz', 'H':'sto3g'},
             ecp = {'Na':'lanl2dz'})
 
+# For a dictionary with 'default', a labeled atom's explicit ECP takes
+# precedence over the element's ECP, then the default (as for basis sets).
+# The orbital basis and ECP are still supplied independently.
+
 # Run SCF with the ECP. This NaH setup gives about -0.45002316 Hartree.
 mf = scf.RHF(mol).run()
 print('NaH LANL2DZ ECP RHF energy:', mf.e_tot)

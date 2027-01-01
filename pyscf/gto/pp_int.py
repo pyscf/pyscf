@@ -127,6 +127,10 @@ def vppnl_nuc_grad(mol, dm):
     from pyscf.pbc.gto.pseudo import pp_int
     assert dm.ndim == 2
     fakemol, hl_blocks = pp_int.fake_cell_vnl(mol)
+    grad = np.zeros((mol.natm, 3))
+    if not hl_blocks:
+        return grad
+
     ppnl_half = _int_vnl(mol, fakemol, hl_blocks,
                          ('int1e_ovlp', 'int1e_r2_origi', 'int1e_r4_origi'))
     ppnl_half_ip2 = _int_vnl(
@@ -134,10 +138,8 @@ def vppnl_nuc_grad(mol, dm):
         ('int1e_ipovlp', 'int1e_r2_origi_ip2', 'int1e_r4_origi_ip2'), comp=3)
 
     # int1e_ipovlp computes ip1 so multiply -1 to get ip2
-    if len(ppnl_half_ip2[0]) > 0:
-        ppnl_half_ip2[0] *= -1
+    ppnl_half_ip2[0] *= -1
 
-    grad = np.zeros((mol.natm, 3))
     nao = dm.shape[-1]
     dppnl = np.zeros((3, nao, nao))
     offset = [0] * 3

@@ -1048,7 +1048,7 @@ class CCSDBase(lib.StreamObject):
         conv_tol : float
             converge threshold.  Default is 1e-7.
         conv_tol_normt : float
-            converge threshold for norm(t1,t2).  Default is 1e-5.
+            converge threshold for norm(t1,t2).  Default is 1e-6.
         max_cycle : int
             max number of iterations.  Default is 50.
         diis_space : int
@@ -1117,7 +1117,7 @@ class CCSDBase(lib.StreamObject):
     max_cycle = getattr(__config__, 'cc_ccsd_CCSD_max_cycle', 50)
     conv_tol = getattr(__config__, 'cc_ccsd_CCSD_conv_tol', 1e-7)
     iterative_damping = getattr(__config__, 'cc_ccsd_CCSD_iterative_damping', 1.0)
-    conv_tol_normt = getattr(__config__, 'cc_ccsd_CCSD_conv_tol_normt', 1e-5)
+    conv_tol_normt = getattr(__config__, 'cc_ccsd_CCSD_conv_tol_normt', 1e-6)
 
     diis = getattr(__config__, 'cc_ccsd_CCSD_diis', True)
     diis_space = getattr(__config__, 'cc_ccsd_CCSD_diis_space', 6)

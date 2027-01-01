@@ -77,19 +77,17 @@ def hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
         s1ao = numpy.zeros((3,nao,nao))
         s1ao[:,p0:p1] += s1a[:,p0:p1]
         s1ao[:,:,p0:p1] += s1a[:,p0:p1].transpose(0,2,1)
-        s1ooa = numpy.einsum('xpq,pi,qj->xij', s1ao, mocca, mocca)
-        s1oob = numpy.einsum('xpq,pi,qj->xij', s1ao, moccb, moccb)
+        # Contract with mocc once for each atom rather than for each pair of atoms
+        s1moa = lib.einsum('xpq,qi->xpi', s1ao, mocca)
+        s1mob = lib.einsum('xpq,qi->xpi', s1ao, moccb)
+        s1ooa = lib.einsum('xpj,pi->xij', s1moa, mocca)
+        s1oob = lib.einsum('xpj,pi->xij', s1mob, moccb)
+        h1moa = lib.einsum('xpq,qi->xpi', h1aoa[ia], mocca) - s1moa * mo_ea
+        h1mob = lib.einsum('xpq,qi->xpi', h1aob[ia], moccb) - s1mob * mo_eb
 
         for j0, ja in enumerate(atmlst[:i0+1]):
-            q0, q1 = aoslices[ja][2:]
-            dm1a = numpy.einsum('ypi,qi->ypq', mo1a[ja], mocca)
-            dm1b = numpy.einsum('ypi,qi->ypq', mo1b[ja], moccb)
-            de2[i0,j0] += numpy.einsum('xpq,ypq->xy', h1aoa[ia], dm1a) * 2
-            de2[i0,j0] += numpy.einsum('xpq,ypq->xy', h1aob[ia], dm1b) * 2
-            dm1a = numpy.einsum('ypi,qi,i->ypq', mo1a[ja], mocca, mo_ea)
-            dm1b = numpy.einsum('ypi,qi,i->ypq', mo1b[ja], moccb, mo_eb)
-            de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1ao, dm1a) * 2
-            de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1ao, dm1b) * 2
+            de2[i0,j0] += numpy.einsum('xpi,ypi->xy', h1moa, mo1a[ja]) * 2
+            de2[i0,j0] += numpy.einsum('xpi,ypi->xy', h1mob, mo1b[ja]) * 2
             de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1ooa, mo_e1a[ja])
             de2[i0,j0] -= numpy.einsum('xpq,ypq->xy', s1oob, mo_e1b[ja])
 
@@ -286,12 +284,14 @@ def solve_mo1(mf, mo_energy, mo_coeff, mo_occ, h1ao,
         mo1, e1 = ucphf.solve(fx, mo_energy, mo_occ, h1vo, s1vo,
                               max_cycle=max_cycle, level_shift=level_shift, tol=tol,
                               verbose=log)
-        mo1a = numpy.einsum('pq,xqi->xpi', mo_coeff[0], mo1[0]).reshape(-1,3,nao,nocca)
-        mo1b = numpy.einsum('pq,xqi->xpi', mo_coeff[1], mo1[1]).reshape(-1,3,nao,noccb)
-        e1a = e1[0].reshape(-1,3,nocca,nocca)
-        e1b = e1[1].reshape(-1,3,noccb,noccb)
+        # A zero-size occupied spin block cannot infer a dimension from -1.
+        nblock = ia1 - ia0
+        mo1a = numpy.einsum('pq,xqi->xpi', mo_coeff[0], mo1[0]).reshape(nblock,3,nao,nocca)
+        mo1b = numpy.einsum('pq,xqi->xpi', mo_coeff[1], mo1[1]).reshape(nblock,3,nao,noccb)
+        e1a = e1[0].reshape(nblock,3,nocca,nocca)
+        e1b = e1[1].reshape(nblock,3,noccb,noccb)
 
-        for k in range(ia1-ia0):
+        for k in range(nblock):
             ia = atmlst[k+ia0]
             mo1sa[ia] = mo1a[k]
             mo1sb[ia] = mo1b[k]

@@ -318,6 +318,16 @@ class KnownValues(unittest.TestCase):
             pseudo = {'Cu': 'gthbp'})
         self.assertTrue(all(cell._ecpbas[:,0] == 1))
 
+    def test_default_pseudo_tagged_atom_priority(self):
+        cell = pgto.M(atom='Si1 0 0 0; Si 0 0 2', a=np.eye(3)*7,
+                      basis={'default': 'gth-szv', 'Si': 'gth-dzvp'},
+                      pseudo={'default': 'gth-pade', 'Si': 'gth-pbe'}, verbose=0)
+        self.assertEqual(cell._pseudo['Si1'], cell._pseudo['Si'])
+        self.assertEqual(cell._basis['Si1'], cell._basis['Si'])
+        cell.build(pseudo={'default': 'gth-pade', 'Si': 'gth-pbe',
+                           'si1': 'gth-pade'})
+        self.assertNotEqual(cell._pseudo['Si1'], cell._pseudo['Si'])
+
     def test_ecp_int(self):
         cell = pgto.Cell()
         cell.a = numpy.eye(3) * 8
