@@ -20,6 +20,7 @@ from pyscf import lib
 from pyscf.gto.mole import classical_coulomb_energy
 from pyscf.pbc.gto import Cell
 from pyscf.pbc.df import FFTDF
+from pyscf.pbc.lib.kpts_helper import KPT_DIFF_TOL
 from pyscf.pbc.tools import k2gamma
 from pyscf.pbc.scf import rsjk
 from pyscf.pbc import scf, dft
@@ -323,7 +324,7 @@ class KnownValues(unittest.TestCase):
         kpts = cell.make_kpts([2, 1, 1])
         mf = scf.KRHF(cell, kpts)
         shifted = kpts.copy()
-        shifted[1, 0] += 2e-7
+        shifted[1, 0] += 2 * KPT_DIFF_TOL
         for old in (cell.make_kpts([3, 1, 1]), kpts[::-1], shifted):
             with self.subTest(kpts=old):
                 builder = mf.rsjk = rsjk.RangeSeparatedJKBuilder(cell, old)

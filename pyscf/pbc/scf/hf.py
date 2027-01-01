@@ -40,8 +40,8 @@ from pyscf.pbc.gto.pseudo import get_pp
 from pyscf.pbc.scf import addons
 from pyscf.pbc.scf import smearing
 from pyscf.pbc import df
-from pyscf.pbc.scf.rsjk import RangeSeparatedJKBuilder, RSJK_KPT_TOL
-from pyscf.pbc.lib.kpts_helper import gamma_point
+from pyscf.pbc.scf.rsjk import RangeSeparatedJKBuilder
+from pyscf.pbc.lib.kpts_helper import gamma_point, KPT_DIFF_TOL
 from pyscf import __config__
 from pyscf.soscf import newton_ah
 
@@ -605,7 +605,7 @@ class SCF(mol_hf.SCF):
         kpts = self.kpts
         old = np.asarray(self.rsjk.kpts)
         # DF backends may round-trip k-points through fractional coordinates.
-        if old.shape != kpts.shape or not np.allclose(old, kpts, rtol=0, atol=RSJK_KPT_TOL):
+        if old.shape != kpts.shape or not np.allclose(old, kpts, rtol=0, atol=KPT_DIFF_TOL):
             self.rsjk.reset(cell)
             self.rsjk.kpts = kpts
 
