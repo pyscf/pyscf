@@ -65,9 +65,6 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
 
     mem_now = lib.current_memory()[0]
     max_memory = max(2000, mf.max_memory*.9-mem_now)
-    if mf.do_nlc():
-        enlc = rks_hess._get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory)
-        de2 += enlc[numpy.ix_(atmlst, atmlst)]
     de2 += rks_hess._get_exc_hess(hessobj, mo_coeff, mo_occ, atmlst, max_memory,
                                   uks_hess._get_exc_deriv2)
     t1 = log.timer_debug1('XC energy derivatives', *t1)

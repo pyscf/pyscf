@@ -143,7 +143,9 @@ class KnownValues(unittest.TestCase):
     def test_heavy_atom_hess(self):
         # Without grid response, the diagonal blocks of heavy atoms were not accurate
         mol = gto.M(atom='Br 0 0 0; H 0 0 1.41', basis='sto-3g', charge=-1, spin=1, verbose=0)
-        for mf in (mol.UKS(xc='tpss'), mol.UKS(xc='tpss').density_fit()):
+        mf_nlc = mol.UKS(xc='tpss').set(nlc='vv10')
+        mf_nlc.nlcgrids.level = 0
+        for mf in (mol.UKS(xc='tpss'), mol.UKS(xc='tpss').density_fit(), mf_nlc):
             mf.conv_tol = 1e-12
             mf.kernel()
             hess = mf.Hessian().kernel()

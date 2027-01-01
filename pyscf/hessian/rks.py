@@ -110,10 +110,6 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
             for j0 in range(i0):
                 de2[j0,i0] = de2[i0,j0].T
 
-    if mf.do_nlc():
-        de2_nlc = _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory)
-        de2 += de2_nlc[numpy.ix_(atmlst, atmlst)]
-
     log.timer('RKS partial hessian', *time0)
     return de2
 
@@ -460,8 +456,8 @@ def _get_vxc_deriv2(hessobj, mo_coeff, mo_occ, max_memory):
     return vmat
 
 def _get_exc_hess(hessobj, mo_coeff, mo_occ, atmlst, max_memory, get_exc_deriv2):
-    '''XC contribution to the Hessian blocks at fixed density matrix, including
-    the diagonal blocks (A == B).
+    '''XC and NLC contributions to the Hessian blocks at fixed density matrix,
+    including the diagonal blocks (A == B).
 
     At fixed density matrix, the XC energy does not change when all atoms and their
     grids move together. The diagonal block is therefore minus the sum of the other
@@ -471,6 +467,8 @@ def _get_exc_hess(hessobj, mo_coeff, mo_occ, atmlst, max_memory, get_exc_deriv2)
     natm = hessobj.mol.natm
     # The sum runs over all atoms, even if only some of them are requested
     de2 = get_exc_deriv2(hessobj, mo_coeff, mo_occ, range(natm), max_memory)
+    if hessobj.base.do_nlc():
+        de2 += _get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory)
     for i in range(natm):
         de2[i,i] = 0
         diag = -de2[i].sum(axis=0)

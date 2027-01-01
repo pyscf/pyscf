@@ -68,10 +68,6 @@ def partial_hess_elec(hessobj, mo_energy=None, mo_coeff=None, mo_occ=None,
                                   rks_hess._get_exc_deriv2)
     t1 = log.timer_debug1('XC energy derivatives', *t1)
 
-    if mf.do_nlc():
-        de2_nlc = rks_hess._get_enlc_deriv2(hessobj, mo_coeff, mo_occ, max_memory)
-        de2 += de2_nlc[numpy.ix_(atmlst, atmlst)]
-
     log.timer('RKS partial hessian', *time0)
     return de2
 
