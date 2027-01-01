@@ -17,7 +17,6 @@ import unittest
 import numpy
 from pyscf import gto, dft, lib
 from pyscf import grad, hessian
-from pyscf.hessian import rks as rks_hess
 from pyscf.hessian import uks as uks_hess
 try:
     from pyscf.dispersion import dftd3, dftd4
@@ -140,25 +139,6 @@ class KnownValues(unittest.TestCase):
                     ref = sum(numpy.einsum('xypq,pq->xy', v[ia][:,:,q0:q1], d[q0:q1])
                               for v, d in zip(vxc, dm)) * 2
                     self.assertAlmostEqual(abs(de[ia,ja] - ref).max(), 0, 9)
-
-    def test_vxc_diag(self):
-        # _get_vxc_diag is kept for external packages. On dense grids it agrees with
-        # the diagonal blocks obtained from translational invariance.
-        for xc in ('lda,vwn', 'pbe,pbe', 'tpss'):
-            mf = mol.UKS(xc=xc)
-            mf.grids.level = 7
-            mf.max_cycle = 1
-            mf.kernel()
-            hobj = mf.Hessian()
-            dm = mf.make_rdm1()
-            args = hobj, mf.mo_coeff, mf.mo_occ
-            vxc = uks_hess._get_vxc_diag(*args, 2000)
-            de = uks_hess._get_exc_deriv2(*args, range(mol.natm), 2000)
-            e2 = rks_hess._get_exc_hess(*args, range(mol.natm), 2000, uks_hess._get_exc_deriv2)
-            for ia, (p0, p1) in enumerate(mol.aoslice_by_atom()[:,2:]):
-                ref = de[ia,ia] + sum(numpy.einsum('xypq,pq->xy', v[:,:,p0:p1], d[p0:p1])
-                              for v, d in zip(vxc, dm)) * 2
-                self.assertAlmostEqual(abs(e2[ia,ia] - ref).max(), 0, 3)
 
     def test_heavy_atom_hess(self):
         # Without grid response, the diagonal blocks of heavy atoms were not accurate

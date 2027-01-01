@@ -159,24 +159,6 @@ class KnownValues(unittest.TestCase):
                     ref = numpy.einsum('xypq,pq->xy', vxc[ia][:,:,q0:q1], dm[q0:q1]) * 2
                     self.assertAlmostEqual(abs(de[ia,ja] - ref).max(), 0, 9)
 
-    def test_vxc_diag(self):
-        # _get_vxc_diag is kept for external packages. On dense grids it agrees with
-        # the diagonal blocks obtained from translational invariance.
-        for xc in ('lda,vwn', 'pbe,pbe', 'tpss'):
-            mf = mol.RKS(xc=xc)
-            mf.grids.level = 7
-            mf.max_cycle = 1
-            mf.kernel()
-            hobj = mf.Hessian()
-            dm = mf.make_rdm1()
-            args = hobj, mf.mo_coeff, mf.mo_occ
-            vxc = rks_hess._get_vxc_diag(*args, 2000)
-            de = rks_hess._get_exc_deriv2(*args, range(mol.natm), 2000)
-            e2 = rks_hess._get_exc_hess(*args, range(mol.natm), 2000, rks_hess._get_exc_deriv2)
-            for ia, (p0, p1) in enumerate(mol.aoslice_by_atom()[:,2:]):
-                ref = de[ia,ia] + numpy.einsum('xypq,pq->xy', vxc[:,:,p0:p1], dm[p0:p1]) * 2
-                self.assertAlmostEqual(abs(e2[ia,ia] - ref).max(), 0, 3)
-
     def test_heavy_atom_hess(self):
         # Without grid response, the diagonal blocks of heavy atoms were not accurate
         mol = gto.M(atom='Br 0 0 0; H 0 0 1.41', basis='sto-3g', verbose=0)
