@@ -1933,14 +1933,36 @@ def same_basis_set(mol1, mol2):
     '''Check whether two molecules use the same basis sets.
     The two molecules can have different geometry.
     '''
-    atomtypes1 = atom_types(mol1._atom, mol1._basis)
-    atomtypes2 = atom_types(mol2._atom, mol2._basis)
-    if set(atomtypes1.keys()) != set(atomtypes2.keys()):
+    # atom_types keys depend on which element aliases are present in _basis;
+    # compare per-element basis counts so equivalent resolution paths match.
+    def atom_basis_counts(mol):
+        atomtypes = atom_types(mol._atom, mol._basis)
+        counts = []
+        for k, idx in atomtypes.items():
+            basis = mol._basis.get(k, None)
+            if basis is None and idx:
+                basis = mol._basis.get(mol._atom[idx[0]][0], None)
+            elem = _std_symbol_without_ghost(k)
+            ghost = is_ghost_atom(k)
+            for entry in counts:
+                if (entry[0] == elem and entry[1] == ghost
+                        and entry[2] == basis):
+                    entry[3] += len(idx)
+                    break
+            else:
+                counts.append([elem, ghost, basis, len(idx)])
+        return counts
+
+    counts1 = atom_basis_counts(mol1)
+    counts2 = atom_basis_counts(mol2)
+    if len(counts1) != len(counts2):
         return False
-    for k in atomtypes1:
-        if len(atomtypes1[k]) != len(atomtypes2[k]):
-            return False
-        elif mol1._basis.get(k, None) != mol2._basis.get(k, None):
+    for entry in counts1:
+        for ref in counts2:
+            if (entry[0] == ref[0] and entry[1] == ref[1]
+                    and entry[2] == ref[2] and entry[3] == ref[3]):
+                break
+        else:
             return False
     return True
 
@@ -2715,6 +2737,7 @@ class MoleBase(lib.StreamObject):
             # whose ECP data could not be loaded; the result is self._ecp.
             # self._ecp is only refreshed when .ecp is set, hence the guard.
             ecp_defined = set(self._ecp) if self.ecp else set()
+            reported = set()
             for element, basname in basis.items():
                 if not isinstance(basname, str):
                     continue
@@ -2724,10 +2747,15 @@ class MoleBase(lib.StreamObject):
                 if symb in ecp_defined or _rm_digit(symb) in ecp_defined:
                     continue
                 ecp_name, ecp_atoms = bse_predefined_ecp(basname, symb)
-                if ecp_atoms:
-                    logger.warn(self, f'ECP for {symb} not specified. '
-                                f'The basis set {basname} include an ECP. '
-                                f'Recommended ECP: {ecp_name}.')
+                if not ecp_atoms:
+                    continue
+                elem = _std_symbol_without_ghost(symb)
+                if (elem, basname) in reported:
+                    continue
+                reported.add((elem, basname))
+                logger.warn(self, f'ECP for {elem} not specified. '
+                            f'The basis set {basname} include an ECP. '
+                            f'Recommended ECP: {ecp_name}.')
         return self
 
     def _build_symmetry(self, *args, **kwargs):
@@ -4030,17 +4058,30 @@ class Mole(MoleBase):
 def _parse_default_basis(basis, uniq_atoms):
     if isinstance(basis, (str, tuple, list)):
         # default basis for all atoms
-        _basis = {a: basis for a in uniq_atoms}
-    elif 'default' in basis:
-        default_basis = basis['default']
-        # Normalize explicit keys before assigning each actual atom its basis.
-        # Materialize inherited entries: downstream consumers index by atom label.
-        explicit = {_atom_symbol(k): v for k, v in basis.items() if k != 'default'}
-        _basis = {a: explicit.get(a, explicit.get(_rm_digit(a), default_basis))
-                  for a in uniq_atoms}
-        _basis.update(explicit)
-    else:
-        _basis = basis
+        return {a: basis for a in uniq_atoms}
+
+    # Normalize explicit keys before assigning each actual atom its basis.
+    # Materialize inherited entries: downstream consumers index by atom label.
+    explicit = {_atom_symbol(k): v for k, v in basis.items() if k != 'default'}
+    has_default = 'default' in basis
+    default_basis = basis.get('default')
+
+    _basis = {}
+    for a in uniq_atoms:
+        keys = [a, _rm_digit(a)]
+        upper = a.upper()
+        if upper[:2] == 'X-':
+            keys.extend((a[2:], _rm_digit(a[2:])))
+        elif upper[:6] == 'GHOST-':
+            keys.extend((a[6:], _rm_digit(a[6:])))
+        for key in keys:
+            if key in explicit:
+                _basis[a] = explicit[key]
+                break
+        else:
+            if has_default:
+                _basis[a] = default_basis
+    _basis.update(explicit)
     return _basis
 
 def _parse_nuc_mod(str_or_int_or_fn):
