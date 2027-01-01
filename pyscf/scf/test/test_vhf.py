@@ -155,6 +155,11 @@ class KnownValues(unittest.TestCase):
                                  dm, 1, mol._atm, mol._bas, mol._env, opt_llll)
         self.assertTrue(numpy.allclose(vk0,vk1))
 
+        # Two K tasks can use different DMs. Only the second contributes.
+        vk = _vhf.rdirect_bindm('int2e_spinor', 's1', ('jk->s1il',)*2,
+                                [numpy.zeros_like(dm), dm], 1, mol._atm, mol._bas, mol._env, opt_llll)
+        numpy.testing.assert_allclose(vk[1], vk0, atol=1e-12, rtol=0)
+
     def test_nr_direct_ex_drv(self):
         numpy.random.seed(1)
         dm = numpy.random.random((nao, nao))

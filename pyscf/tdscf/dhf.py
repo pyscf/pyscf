@@ -82,9 +82,9 @@ def get_ab(mf, mo_energy=None, mo_coeff=None, mo_occ=None):
 
     mol = mf.mol
     nao, nmo = mo_coeff.shape
-    n2c = nmo // 2
-    occidx = n2c + numpy.where(mo_occ[n2c:] == 1)[0]
-    viridx = n2c + numpy.where(mo_occ[n2c:] == 0)[0]
+    nneg = nmo // 2
+    occidx = nneg + numpy.where(mo_occ[nneg:] == 1)[0]
+    viridx = nneg + numpy.where(mo_occ[nneg:] == 0)[0]
     orbv = mo_coeff[:,viridx]
     orbo = mo_coeff[:,occidx]
     nvir = orbv.shape[1]
@@ -92,6 +92,7 @@ def get_ab(mf, mo_energy=None, mo_coeff=None, mo_occ=None):
     nmo = nocc + nvir
     mo = numpy.hstack((orbo, orbv))
     c1 = .5 / lib.param.LIGHT_SPEED
+    n2c = nao // 2
     moL = numpy.asarray(mo[:n2c], order='F')
     moS = numpy.asarray(mo[n2c:], order='F') * c1
     orboL = moL[:,:nocc]
@@ -101,13 +102,15 @@ def get_ab(mf, mo_energy=None, mo_coeff=None, mo_occ=None):
     a = numpy.diag(e_ia.ravel()).reshape(nocc,nvir,nocc,nvir)
     b = numpy.zeros_like(a)
 
-    def add_hf_(a, b, hyb=1):
+    def get_eri_mo():
         eri_mo = ao2mo.kernel(mol, [orboL, moL, moL, moL], intor='int2e_spinor')
-        eri_mo+= ao2mo.kernel(mol, [orboS, moS, moS, moS], intor='int2e_spsp1spsp2_spinor')
-        eri_mo+= ao2mo.kernel(mol, [orboS, moS, moL, moL], intor='int2e_spsp1_spinor')
-        eri_mo+= ao2mo.kernel(mol, [moS, moS, orboL, moL], intor='int2e_spsp1_spinor').T
-        eri_mo = eri_mo.reshape(nocc,nmo,nmo,nmo)
+        eri_mo += ao2mo.kernel(mol, [orboS, moS, moS, moS], intor='int2e_spsp1spsp2_spinor')
+        eri_mo += ao2mo.kernel(mol, [orboS, moS, moL, moL], intor='int2e_spsp1_spinor')
+        eri_mo += ao2mo.kernel(mol, [moS, moS, orboL, moL], intor='int2e_spsp1_spinor').T
+        return eri_mo.reshape(nocc,nmo,nmo,nmo)
 
+    def add_hf_(a, b, hyb=1):
+        eri_mo = get_eri_mo()
         a = a + numpy.einsum('iabj->iajb', eri_mo[:nocc,nocc:,nocc:,:nocc].conj())
         a = a - numpy.einsum('ijba->iajb', eri_mo[:nocc,:nocc,nocc:,nocc:].conj()) * hyb
         b = b + numpy.einsum('iajb->iajb', eri_mo[:nocc,nocc:,:nocc,nocc:].conj())
@@ -121,9 +124,17 @@ def get_ab(mf, mo_energy=None, mo_coeff=None, mo_occ=None):
             raise NotImplementedError('DKS-TDDFT for NLC functionals')
 
         omega, alpha, hyb = ni.rsh_and_hybrid_coeff(mf.xc, mol.spin)
-        assert omega == 0.
+        if omega != 0 and (not mf.with_ssss or mf.with_gaunt or mf.with_breit):
+            raise NotImplementedError('Range-separated get_ab requires the full Dirac-Coulomb interaction')
 
         a, b = add_hf_(a, b, hyb)
+        if omega != 0:  # For RSH
+            with mol.with_range_coulomb(omega):
+                eri_mo = get_eri_mo()
+                k_fac = alpha - hyb
+                a -= numpy.einsum('ijba->iajb', eri_mo[:nocc,:nocc,nocc:,nocc:].conj()) * k_fac
+                b -= numpy.einsum('jaib->iajb', eri_mo[:nocc,nocc:,:nocc,nocc:].conj()) * k_fac
+                del eri_mo
 
         xctype = ni._xc_type(mf.xc)
         dm0 = mf.make_rdm1(mo_coeff, mo_occ)

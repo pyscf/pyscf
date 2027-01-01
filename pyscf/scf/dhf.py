@@ -24,6 +24,7 @@ Dirac Hartree-Fock
 from functools import reduce
 import ctypes
 import numpy
+import scipy.linalg
 from pyscf import lib
 from pyscf import gto
 from pyscf import spinor
@@ -514,6 +515,53 @@ class DHF(hf.SCF):
             mol = self.mol
         return get_ovlp(mol)
 
+    def check_linear_dependency(self, s, verbose=None):
+        log = logger.new_logger(self, verbose)
+        e, v = scipy.linalg.eigh(s)
+
+        abs_e = abs(e)
+        emax = abs_e.max()
+        emin = abs_e.min()
+        c = emax / emin
+        log.debug('cond(S) = %s', c)
+        if c > 1e10:
+            log.warn('Singularity detected in the overlap matrix. '
+                     'SCF may be inaccurate and difficult to converge.')
+
+        if not hf.remove_overlap_zero_eigenvalue:
+            return v / numpy.sqrt(e)
+
+        # The small-component metric contains a factor 1/(2c^2). Only the
+        # large-component overlap determines which RKB directions to remove.
+        n2c = self.mol.nao_2c()
+        el, ul = scipy.linalg.eigh(s[:n2c,:n2c])
+        mask = el > hf.overlap_zero_eigenvalue_threshold
+        if mask.all():
+            x = v / numpy.sqrt(e)
+            es = None
+            if c > 1e10 or log.verbose >= logger.DEBUG:
+                es = scipy.linalg.eigvalsh(s[n2c:,n2c:])
+        else:
+            # Keep all RKB partners of the retained large-component directions.
+            u = ul[:,mask]
+            xl = u / numpy.sqrt(el[mask])
+            g = u.conj().T @ s[n2c:,n2c:] @ u
+            es, us = scipy.linalg.eigh(g)
+            xs = u @ (us / numpy.sqrt(es))
+            x = scipy.linalg.block_diag(xl, xs)
+            removed = n2c - u.shape[1]
+            log.warn(f"{removed} small eigenvectors of large-component overlap matrix removed "
+                     "and their RKB partners because linear dependency between AOs.\n")
+
+        if es is not None:
+            abs_e = abs(es)
+            c = abs_e.max() / abs_e.min()
+            log.debug('cond(S_SS) = %s', c)
+            if c > 1e10:
+                log.warn('Singularity detected in the small-component overlap matrix. '
+                         'SCF may be inaccurate and difficult to converge.')
+        return x
+
     def get_grad(self, mo_coeff, mo_occ, fock=None):
         if fock is None:
             dm1 = self.make_rdm1(mo_coeff, mo_occ)
@@ -565,6 +613,9 @@ employing the updated GWH rule from doi:10.1021/ja00480a005.''')
         mo_occ = numpy.zeros(n2c * 2)
         nocc = mol.nelectron
         if mo_energy[n2c] > -1.999 * c**2:
+            if mo_energy[n2c-1] > -1.999 * c**2:
+                logger.warn(self, 'Unexpected NES/PES boundary. NES mo_energy %g > -2c^2',
+                            mo_energy[n2c-1])
             mo_occ[n2c:n2c+nocc] = 1
             homo = mo_energy[n2c+nocc-1]
             lumo = mo_energy[n2c+nocc]
@@ -592,14 +643,11 @@ employing the updated GWH rule from doi:10.1021/ja00480a005.''')
 
     def init_direct_scf(self, mol=None):
         if mol is None: mol = self.mol
-        def set_vkscreen(opt, name):
-            opt._this.r_vkscreen = _vhf._fpointer(name)
 
         cpu0 = (logger.process_clock(), logger.perf_counter())
         opt_llll = _VHFOpt(mol, 'int2e_spinor', 'CVHFrkbllll_prescreen',
                            'CVHFrkb_q_cond', 'CVHFrkb_dm_cond',
                            direct_scf_tol=self.direct_scf_tol)
-        set_vkscreen(opt_llll, 'CVHFrkbllll_vkscreen')
 
         c1 = .5 / lib.param.LIGHT_SPEED
         opt_ssss = _VHFOpt(mol, 'int2e_spsp1spsp2_spinor',
@@ -608,14 +656,12 @@ employing the updated GWH rule from doi:10.1021/ja00480a005.''')
                            direct_scf_tol=self.direct_scf_tol/c1**4)
         opt_ssss.direct_scf_tol = self.direct_scf_tol
         opt_ssss.q_cond *= c1**2
-        set_vkscreen(opt_ssss, 'CVHFrkbllll_vkscreen')
 
         opt_ssll = _VHFOpt(mol, 'int2e_spsp1_spinor',
                            'CVHFrkbssll_prescreen',
                            dmcondname='CVHFrkbssll_dm_cond',
                            direct_scf_tol=self.direct_scf_tol)
         opt_ssll.q_cond = numpy.array([opt_llll.q_cond, opt_ssss.q_cond])
-        set_vkscreen(opt_ssll, 'CVHFrkbssll_vkscreen')
         logger.timer(self, 'init_direct_scf_coulomb', *cpu0)
 
         opt_gaunt_lsls = None
@@ -833,24 +879,54 @@ class RDHF(DHF):
         UHF.__init__(self, mol)
 
     def check_linear_dependency(self, s, verbose=None):
+        from pyscf.lib import kramers
         log = logger.new_logger(self, verbose)
-        # iop=0: the columns of x form a Kramers basis, as _eigh requires
         e, v = spinor.kramers.eigh(self.mol, s)
-        if log is not None:
-            abs_e = abs(e)
-            emax = abs_e.max()
-            emin = abs_e.min()
-            c = emax / emin
-            log.debug('cond(S) = %s', c)
-            if c > 1e10:
-                log.warn('Singularity detected in the overlap matrix. '
-                         'SCF may be inaccurate and difficult to converge.')
 
-        if hf.remove_overlap_zero_eigenvalue:
-            mask = e > hf.overlap_zero_eigenvalue_threshold
-            x = v[:,mask] / numpy.sqrt(e[mask])
-        else:
+        abs_e = abs(e)
+        emax = abs_e.max()
+        emin = abs_e.min()
+        c = emax / emin
+        log.debug('cond(S) = %s', c)
+        if c > 1e10:
+            log.warn('Singularity detected in the overlap matrix. '
+                     'SCF may be inaccurate and difficult to converge.')
+
+        if not hf.remove_overlap_zero_eigenvalue:
+            return v / numpy.sqrt(e)
+
+        # The small-component metric contains a factor 1/(2c^2). Only the
+        # large-component overlap determines which RKB directions to remove.
+        n2c = self.mol.nao_2c()
+        el, ul = spinor.kramers.eigh(self.mol, s[:n2c,:n2c])
+        mask = el > hf.overlap_zero_eigenvalue_threshold
+        if mask.all():
             x = v / numpy.sqrt(e)
+            es = None
+            if c > 1e10 or log.verbose >= logger.DEBUG:
+                es = scipy.linalg.eigvalsh(s[n2c:,n2c:])
+        else:
+            # Keep all RKB partners of the retained large-component directions.
+            u = ul[:,mask]
+            xl = u / numpy.sqrt(el[mask])
+            g = u.conj().T @ s[n2c:,n2c:] @ u
+            es, us = kramers.eigh(g)
+            xs = u @ (us / numpy.sqrt(es))
+            x = scipy.linalg.block_diag(xl, xs)
+            # _eigh expects all Kramers partners in the second half.
+            large, large_tr, small, small_tr = numpy.hsplit(x, 4)
+            x = numpy.hstack((large, small, large_tr, small_tr))
+            removed = n2c - u.shape[1]
+            log.warn(f"{removed} small eigenvectors of large-component overlap matrix removed "
+                     "and their RKB partners because linear dependency between AOs.\n")
+
+        if es is not None:
+            abs_e = abs(es)
+            c = abs_e.max() / abs_e.min()
+            log.debug('cond(S_SS) = %s', c)
+            if c > 1e10:
+                log.warn('Singularity detected in the small-component overlap matrix. '
+                         'SCF may be inaccurate and difficult to converge.')
         return x
 
     def _eigh(self, h, s, overwrite=False, x=None):
@@ -1121,7 +1197,13 @@ class _VHFOpt(_vhf._VHFOpt):
         else:
             fdmcond = getattr(_vhf.libcvhf, self._dmcondname)
         nbas = mol.nbas
-        dm_cond = numpy.empty((n_dm*2, nbas, nbas))
+        if fdmcond is _vhf.libcvhf.CVHFrkb_dm_cond:
+            dm_cond = numpy.empty((nbas, nbas))
+        elif fdmcond is _vhf.libcvhf.CVHFrkbssll_dm_cond:
+            dm_cond = numpy.empty((3, nbas, nbas))  # LL, SS, combined SL/LS
+        else:
+            # Preserve the buffer size for custom callbacks.
+            dm_cond = numpy.empty((n_dm*2, nbas, nbas))
         fdmcond(dm_cond.ctypes, dm.ctypes, ctypes.c_int(n_dm),
                 ao_loc.ctypes, mol._atm.ctypes, ctypes.c_int(mol.natm),
                 mol._bas.ctypes, ctypes.c_int(nbas), mol._env.ctypes)
