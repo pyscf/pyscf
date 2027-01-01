@@ -433,6 +433,38 @@ class KnownValues(unittest.TestCase):
         mf = mol.RHF().newton().run()
         self.assertAlmostEqual(mf.e_tot, -2.80778395753997, 9)
 
+    def test_reset_new_geometry(self):
+        mol1 = gto.M(atom='O 0 0 0; H 0 .757 .587; H 0 -.757 .587',
+                     basis='6-31g', verbose=0)
+        mol2 = gto.M(atom='O 0 0 0; H 0 .80 .70; H 0 -.80 .60',
+                     basis='6-31g', verbose=0)
+        e_ref = mol2.RHF().newton().kernel()
+
+        mf = mol1.RHF().newton().run()
+        mf.reset(mol2)
+        self.assertIsNone(mf.mo_coeff)
+        self.assertIsNone(mf.mo_occ)
+        e_reset = mf.kernel()
+        self.assertTrue(mf.converged)
+        self.assertAlmostEqual(e_reset, e_ref, 9)
+        self.assertAlmostEqual((mf.make_rdm1() * mf.get_ovlp()).sum(),
+                               mol2.nelectron, 8)
+
+        # Also check reset before wrapping with newton() (non-orthonormal mo_coeff)
+        mf_base = mol1.RHF().run()
+        mf_base.reset(mol2)
+        mf_wrapped = mf_base.newton().run()
+        self.assertTrue(mf_wrapped.converged)
+        self.assertAlmostEqual(mf_wrapped.e_tot, e_ref, 9)
+        self.assertAlmostEqual(
+            (mf_wrapped.make_rdm1() * mf_wrapped.get_ovlp()).sum(),
+            mol2.nelectron, 8)
+
+        # Ensure as_scanner() warm-start still converges to the same energy
+        scanner = mol1.RHF().newton().as_scanner()
+        scanner(mol1)
+        self.assertAlmostEqual(scanner(mol2), e_ref, 9)
+
 
 class KnownValuesCIAH(unittest.TestCase):
     def test_davidson_cc_tiny_initial_guess(self):
