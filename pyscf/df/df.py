@@ -74,6 +74,11 @@ class DF(lib.StreamObject):
         blockdim : int
             When reading DF integrals from disk the chunk size to load.  It is
             used to improve IO performance.
+        half_transform_mo1 : bool
+            Whether to compute the exchange of the first order density matrices
+            of the CPHF equations with the integrals transformed to the occupied
+            orbitals. If False, the density matrices are used. The results are
+            the same. True by default.
 
     Intermediate Attributes (These attributes are generated during calculations
     and should not be modified. Additionally, they may not be compatible between
@@ -93,12 +98,13 @@ class DF(lib.StreamObject):
     '''
 
     blockdim = getattr(__config__, 'df_df_DF_blockdim', 240)
+    half_transform_mo1 = getattr(__config__, 'df_df_DF_half_transform_mo1', True)
 
     # Store DF tensor in a format compatible to pyscf-1.1 - pyscf-1.6
     _compatible_format = getattr(__config__, 'df_df_DF_compatible_format', False)
     _dataname = 'j3c'
 
-    _keys = {'mol', 'auxmol'}
+    _keys = {'mol', 'auxmol', 'half_transform_mo1'}
 
     def __init__(self, mol, auxbasis=None):
         self.mol = mol
@@ -259,6 +265,9 @@ class DF(lib.StreamObject):
     def get_jk(self, dm, hermi=1, with_j=True, with_k=True,
                direct_scf_tol=getattr(__config__, 'scf_hf_SCF_direct_scf_tol', 1e-13),
                omega=None):
+        if not self.half_transform_mo1 and getattr(dm, 'mo1', None) is not None:
+            dm = numpy.asarray(dm) # remove the tagged orbitals
+
         if omega is None:
             return df_jk.get_jk(self, dm, hermi, with_j, with_k, direct_scf_tol)
 
