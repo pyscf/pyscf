@@ -41,7 +41,7 @@ from pyscf.pbc.df.df_jk import (zdotNN, zdotCN, zdotNC, _ewald_exxdiv_for_G0,
                                 _format_dms, _format_kpts_band, _format_jks)
 from pyscf.pbc.df.incore import libpbc, _get_cache_size, LOG_ADJUST, verify_cint_backend
 from pyscf.pbc.lib.kpts_helper import (is_zero, kk_adapted_iter,
-                                       group_by_conj_pairs, intersection)
+                                       group_by_conj_pairs, intersection, KPT_DIFF_TOL)
 from pyscf import __config__
 
 # Threshold of steep bases and local bases
@@ -453,7 +453,7 @@ class RangeSeparatedJKBuilder(lib.StreamObject):
             self.build()
 
         # Does not support to specify arbitrary kpts
-        if kpts is not None and abs(kpts-self.kpts).max() > 1e-7:
+        if kpts is not None and abs(kpts-self.kpts).max() > KPT_DIFF_TOL:
             raise RuntimeError('kpts error. kpts cannot be modified in RSJK')
         kpts = np.asarray(self.kpts.reshape(-1, 3), order='C')
 

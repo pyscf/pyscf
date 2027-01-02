@@ -41,7 +41,7 @@ from pyscf.pbc.scf import addons
 from pyscf.pbc.scf import smearing
 from pyscf.pbc import df
 from pyscf.pbc.scf.rsjk import RangeSeparatedJKBuilder
-from pyscf.pbc.lib.kpts_helper import gamma_point
+from pyscf.pbc.lib.kpts_helper import gamma_point, KPT_DIFF_TOL
 from pyscf import __config__
 from pyscf.soscf import newton_ah
 
@@ -593,21 +593,28 @@ class SCF(mol_hf.SCF):
     def kpt(self, x):
         kpts = np.reshape(x, (1, 3))
         self.with_df.kpts = kpts
-        if self.rsjk:
-            self.rsjk.kpts = kpts
+        self._sync_rsjk()
 
     @property
     def kpts(self):
         return self.with_df.kpts
+
+    def _sync_rsjk(self, cell=None):
+        if not self.rsjk:
+            return
+        kpts = self.kpts
+        old = np.asarray(self.rsjk.kpts)
+        # DF backends may round-trip k-points through fractional coordinates.
+        if old.shape != kpts.shape or not np.allclose(old, kpts, rtol=0, atol=KPT_DIFF_TOL):
+            self.rsjk.reset(cell)
+            self.rsjk.kpts = kpts
 
     def build(self, cell=None):
         # To handle the attribute kpt or kpts loaded from chkfile
         if 'kpt' in self.__dict__:
             self.kpt = self.__dict__.pop('kpt')
 
-        if self.rsjk:
-            if not np.all(self.rsjk.kpts == self.kpts):
-                self.rsjk = self.rsjk.__class__(cell, self.kpts)
+        self._sync_rsjk(cell)
 
         if self.verbose >= logger.WARN:
             self.check_sanity()
