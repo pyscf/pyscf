@@ -1,4 +1,5 @@
 #include <complex.h>
+#include <math.h>
 
 void symmetrize(double* rhoR_b, double* rhoR_a, int* op, int* mesh)
 {
@@ -28,9 +29,10 @@ void symmetrize_ft(double* rhoR_b, double* rhoR_a, int* op, double* ft, int* mes
   const int ny = mesh[1];
   const int nz = mesh[2];
 
-  int ft_x = (int)(ft[0] * nx);
-  int ft_y = (int)(ft[1] * ny);
-  int ft_z = (int)(ft[2] * nz);
+  // Mesh-compatible translations can differ slightly from integer grid shifts.
+  int ft_x = (int)lround(ft[0] * nx);
+  int ft_y = (int)lround(ft[1] * ny);
+  int ft_z = (int)lround(ft[2] * nz);
 
 #pragma omp parallel
 {
@@ -76,9 +78,9 @@ void symmetrize_ft_complex(complex double* rhoR_b, complex double* rhoR_a, int* 
   const int ny = mesh[1];
   const int nz = mesh[2];
 
-  int ft_x = (int)(ft[0] * nx);
-  int ft_y = (int)(ft[1] * ny);
-  int ft_z = (int)(ft[2] * nz);
+  int ft_x = (int)lround(ft[0] * nx);
+  int ft_y = (int)lround(ft[1] * ny);
+  int ft_z = (int)lround(ft[2] * nz);
 
 #pragma omp parallel
 {
