@@ -121,6 +121,34 @@ class KnownValues(unittest.TestCase):
         ref = [11.90287121, 11.90287121, 16.86054863]
         self.assertAlmostEqual(abs(td.e[:len(ref)] * 27.2114 - ref).max(), 0, 5)
 
+    def test_df_mo_jk_parity(self):
+        mol_df = gto.M(atom='O 0 0 0; H 0 0.757 0.587; H 0 -0.757 0.587',
+                       basis='6-31g*', verbose=0)
+        mf_df = scf.RHF(mol_df).density_fit().run(conv_tol=1e-12)
+        for cls, singlet in [(tdscf.rhf.TDA, True), (tdscf.rhf.TDA, False),
+                             (tdscf.rhf.TDHF, True), (tdscf.rhf.TDHF, False)]:
+            td = cls(mf_df).set(nstates=3, singlet=singlet, conv_tol=1e-9)
+            e_opt = td.kernel()[0]
+            with lib.temporary_env(tdscf.rhf, _use_df_mo_jk=lambda *a, **kw: False):
+                e_ref = cls(mf_df).set(nstates=3, singlet=singlet, conv_tol=1e-9).kernel()[0]
+            self.assertAlmostEqual(abs(e_opt - e_ref).max(), 0, 10)
+
+        # Low-memory path where L_oo is computed per block (L_oo is None)
+        with lib.temporary_env(mf_df.with_df, max_memory=1e-3):
+            e_low = mf_df.TDA().set(nstates=3, conv_tol=1e-9, max_memory=1e-3).kernel()[0]
+        with lib.temporary_env(tdscf.rhf, _use_df_mo_jk=lambda *a, **kw: False):
+            e_ref = mf_df.TDA().set(nstates=3, conv_tol=1e-9).kernel()[0]
+        self.assertAlmostEqual(abs(e_low - e_ref).max(), 0, 10)
+
+        # Hybrid and range-separated hybrid RKS DF-TDA/TDDFT
+        for xc in ('pbe0', 'cam-b3lyp'):
+            mf_ks = mol_df.RKS(xc=xc).density_fit().run(conv_tol=1e-12)
+            for cls in (tdscf.rks.TDA, tdscf.rks.TDDFT):
+                e_opt = cls(mf_ks).set(nstates=3, conv_tol=1e-9).kernel()[0]
+                with lib.temporary_env(tdscf.rhf, _use_df_mo_jk=lambda *a, **kw: False):
+                    e_ref = cls(mf_ks).set(nstates=3, conv_tol=1e-9).kernel()[0]
+                self.assertAlmostEqual(abs(e_opt - e_ref).max(), 0, 10)
+
 
 if __name__ == "__main__":
     print("Full Tests for rhf-TDA and rhf-TDHF")

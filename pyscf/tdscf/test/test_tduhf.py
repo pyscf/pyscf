@@ -113,6 +113,21 @@ class KnownValues(unittest.TestCase):
         self.assertEqual(mask[0].sum(), 10)
         self.assertEqual(mask[1].sum(), 9)
 
+    def test_df_mo_jk_parity(self):
+        mol_o2 = gto.M(atom='O 0 0 0; O 0 0 1.21', basis='6-31g*', spin=2, verbose=0)
+        mf_df = scf.UHF(mol_o2).density_fit().run(conv_tol=1e-12)
+        for cls in (tdscf.uhf.TDA, tdscf.uhf.TDHF):
+            e_opt = cls(mf_df).set(nstates=3, conv_tol=1e-9).kernel()[0]
+            with lib.temporary_env(tdscf.uhf, _use_df_mo_jk=lambda *a, **kw: False):
+                e_ref = cls(mf_df).set(nstates=3, conv_tol=1e-9).kernel()[0]
+            self.assertAlmostEqual(abs(e_opt - e_ref).max(), 0, 10)
+
+        mf_ks = mol_o2.UKS(xc='pbe0').density_fit().run(conv_tol=1e-12)
+        e_opt = mf_ks.TDA().set(nstates=3, conv_tol=1e-9).kernel()[0]
+        with lib.temporary_env(tdscf.uhf, _use_df_mo_jk=lambda *a, **kw: False):
+            e_ref = mf_ks.TDA().set(nstates=3, conv_tol=1e-9).kernel()[0]
+        self.assertAlmostEqual(abs(e_opt - e_ref).max(), 0, 10)
+
 if __name__ == "__main__":
     print("Full Tests for uhf-TDA and uhf-TDHF")
     unittest.main()
