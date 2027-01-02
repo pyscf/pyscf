@@ -559,6 +559,36 @@ H     0    0.757    0.587'''
         e = mf.kernel()
         self.assertAlmostEqual(e, eref, 9)
 
+    def test_init_guess_by_chkfile_fractional_occ(self):
+        import os
+        import tempfile
+        from pyscf.scf import chkfile
+        s = mol.intor_symmetric('int1e_ovlp')
+        _, mo = scipy.linalg.eigh(mol.intor_symmetric('int1e_kin'), s)
+        mo_occ = numpy.zeros(mo.shape[1])
+        mo_occ[:6] = [2.0, 2.0, 2.0, 2.0, 1.6, 0.4]
+        dm_ref = scf.hf.make_rdm1(mo, mo_occ)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            chk = os.path.join(tmpdir, 'frac.chk')
+            chkfile.dump_scf(mol, chk, 0.0, numpy.zeros(mo.shape[1]), mo, mo_occ)
+            dm_u = scf.UHF(mol).from_chk(chk, project=False)
+            dm_g = scf.GHF(mol).from_chk(chk, project=False)
+        self.assertAlmostEqual(abs(dm_u[0] + dm_u[1] - dm_ref).max(), 0, 12)
+        self.assertTrue(numpy.all(dm_u.mo_occ[0] >= 0) and numpy.all(dm_u.mo_occ[1] >= 0))
+        nao = mol.nao
+        self.assertAlmostEqual(abs(dm_g[:nao, :nao] + dm_g[nao:, nao:] - dm_ref).max(), 0, 12)
+
+        # Integer ROHF occupations still map 1 -> (1, 0)
+        rohf_occ = numpy.zeros(mo.shape[1])
+        rohf_occ[:6] = [2.0, 2.0, 2.0, 2.0, 1.0, 1.0]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            chk = os.path.join(tmpdir, 'rohf.chk')
+            chkfile.dump_scf(mol, chk, 0.0, numpy.zeros(mo.shape[1]), mo, rohf_occ)
+            dm_ro = scf.UHF(mol).from_chk(chk, project=False)
+        self.assertAlmostEqual(dm_ro.mo_occ[0].sum(), 6.0, 12)
+        self.assertAlmostEqual(dm_ro.mo_occ[1].sum(), 4.0, 12)
+
 
 if __name__ == "__main__":
     print("Full Tests for uhf")
