@@ -17,6 +17,7 @@ import unittest
 import numpy
 import numpy as np
 from pyscf import scf, gto, solvent, mcscf, cc, dft
+from pyscf.data import radii
 from pyscf.solvent import ddcosmo, pcm
 
 def setUpModule():
@@ -451,6 +452,36 @@ class NamedSolvent(unittest.TestCase):
         self.assertNotAlmostEqual(cm._intermediates['f_epsilon'], f_epsilon, 6)
         eps = cm.eps
         self.assertAlmostEqual(cm._intermediates['f_epsilon'], (eps-1)/eps, 12)
+
+    def test_settings_updated_after_kernel(self):
+        # K, R and the surface are cached by the first kernel() call. They must
+        # be discarded when a setting they depend on is modified.
+        def solvated_rhf():
+            cm = pcm.PCM(mol0)
+            cm.lebedev_order = 11
+            return scf.RHF(mol0).PCM(cm)
+
+        settings = {
+            'eps': 4.,
+            'method': 'IEF-PCM',
+            'lebedev_order': 17,
+            'vdw_scale': 1.1,
+            'r_probe': .1,
+            'radii_table': 1.1 * radii.VDW,
+            'surface_discretization_method': 'ISWIG',
+        }
+        for key, val in settings.items():
+            with self.subTest(key=key):
+                mf = solvated_rhf()
+                e0 = mf.kernel()
+                setattr(mf.with_solvent, key, val)
+                e_tot = mf.kernel()
+
+                mf_ref = solvated_rhf()
+                setattr(mf_ref.with_solvent, key, val)
+                e_ref = mf_ref.kernel()
+                self.assertGreater(abs(e_ref - e0), 1e-6)
+                self.assertAlmostEqual(e_tot, e_ref, 8)
 
 if __name__ == "__main__":
     print("Full Tests for PCMs")

@@ -504,6 +504,10 @@ class PCM(lib.StreamObject):
     def __setattr__(self, key, val):
         if key == 'solvent' and val:
             val = self._set_solvent(val)
+        elif key in ('method', 'eps', 'vdw_scale', 'r_probe', 'radii_table',
+                     'lebedev_order', 'surface_discretization_method'):
+            # The surface and the intermediates depend on these settings
+            self.reset()
         super().__setattr__(key, val)
 
     def _set_solvent(self, solvent):
@@ -513,11 +517,9 @@ class PCM(lib.StreamObject):
         '''
         name = _solvent_data.resolve_solvent_name(solvent)
         n, _, _, _, _, eps = _solvent_data.solvent_db[name][:6]
+        # Assigning .eps discards the intermediates cached for the old solvent
         self.eps = eps
         self.eps_optical = n**2
-        if getattr(self, '_intermediates', None):
-            # .eps was modified. The cached intermediates are outdated.
-            self.reset()
         return name
 
     def dump_flags(self, verbose=None):
