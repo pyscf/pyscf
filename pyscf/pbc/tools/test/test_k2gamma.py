@@ -154,6 +154,45 @@ class KnownValues(unittest.TestCase):
         kmesh = k2gamma.kpts_to_kmesh(cell, kpts, bound_by_supmol=False)
         self.assertEqual(kmesh.tolist(), [8, 1, 1])
 
+    def test_get_phase_unbounded_kmesh(self):
+        cell = gto.M(atom='He 0 0 0', basis=[[0, (2.3, 1)]], a=np.eye(3)*3, verbose=0)
+        kmesh = [6, 1, 1]
+        kpts = cell.make_kpts(kmesh)
+        # The overlap-bounded mesh is intentionally smaller in this case.
+        self.assertEqual(k2gamma.kpts_to_kmesh(cell, kpts).tolist(), [3, 1, 1])
+        for wrap_around in (False, True):
+            with self.subTest(wrap_around=wrap_around):
+                scell, phase = k2gamma.get_phase(cell, kpts, wrap_around=wrap_around)
+                self.assertEqual(scell.natm, len(kpts) * cell.natm)
+                self.assertEqual(phase.shape, (len(kpts), len(kpts)))
+                np.testing.assert_allclose(phase.conj().T @ phase, np.eye(len(kpts)), atol=1e-12, rtol=0)
+                _, explicit = k2gamma.get_phase(cell, kpts, kmesh=kmesh, wrap_around=wrap_around)
+                np.testing.assert_allclose(phase, explicit, atol=1e-12, rtol=0)
+
+    def test_get_phase_larger_kmeshes(self):
+        cell = gto.M(atom='He 0 0 0', basis=[[0, (2.3, 1)]], a=np.eye(3)*3, verbose=0)
+        for kmesh in ([4, 2, 6], [6, 6, 6], [18, 18, 18]):
+            kpts = cell.make_kpts(kmesh)
+            nk = len(kpts)
+            # Include columns that differ along each reciprocal lattice axis.
+            ny, nz = kmesh[1:]
+            sample = [0, 1, nz - 1, nz, ny * nz, nk // 2, nk - 1]
+            for wrap_around in (False, True):
+                with self.subTest(kmesh=kmesh, wrap_around=wrap_around):
+                    scell, phase = k2gamma.get_phase(cell, kpts, wrap_around=wrap_around)
+                    self.assertEqual(scell.natm, nk * cell.natm)
+                    self.assertEqual(phase.shape, (nk, nk))
+                    # A full Gram matrix for the 18**3 mesh is expensive.
+                    # Check selected complete columns against the supercell's
+                    # actual atom translations and test their orthonormality.
+                    columns = phase[:, sample]
+                    translations = scell.atom_coords() - cell.atom_coords()[0]
+                    expected = np.exp(1j * (translations @ kpts[sample].T)) / np.sqrt(nk)
+                    np.testing.assert_allclose(columns, expected, atol=1e-12, rtol=0)
+                    np.testing.assert_allclose(columns.conj().T @ columns,
+                                               np.eye(len(sample)), atol=1e-12, rtol=0)
+                    del phase
+
 
 if __name__ == '__main__':
     print("Full Tests for pbc.tools.k2gamma")
