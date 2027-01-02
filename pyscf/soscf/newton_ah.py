@@ -536,6 +536,14 @@ def kernel(mf, mo_coeff=None, mo_occ=None, dm=None,
     x_orth = mf._scf.check_linear_dependency(s1e, log)
 
     if mo_coeff is not None and mo_occ is not None:
+        if not _is_mo_orthonormal(mo_coeff, s1e):
+            log.warn('Initial guess orbitals are not orthonormal for the '
+                     'current molecule; rebuilding orbitals.')
+            if dm is None and _mo_matches_ovlp(mo_coeff, s1e):
+                dm = mf.make_rdm1(mo_coeff, mo_occ)
+            mo_coeff = mo_occ = None
+
+    if mo_coeff is not None and mo_occ is not None:
         dm = mf.make_rdm1(mo_coeff, mo_occ)
         # call mf._scf.get_veff, to avoid "newton().density_fit()" polluting get_veff
         vhf = mf._scf.get_veff(mol, dm)
@@ -770,6 +778,11 @@ class _CIAH_SOSCF:
         if mol is not None:
             self.mol = mol
         self._scf.reset(mol)
+        if not isinstance(self, lib.SinglePointScanner):
+            self.mo_coeff = None
+            self.mo_occ = None
+            self._scf.mo_coeff = None
+            self._scf.mo_occ = None
         return self
 
     def kernel(self, mo_coeff=None, mo_occ=None, dm0=None):
@@ -791,8 +804,6 @@ class _CIAH_SOSCF:
             if mo_coeff is None: mo_coeff = self.mo_coeff
             if mo_occ is None: mo_occ = self.mo_occ
 
-            # TODO: assert mo_coeff orth-normality. If not orth-normal,
-            # build dm from mo_coeff and mo_occ then unset mo_coeff and mo_occ.
 
         self.build(self.mol)
         self.dump_flags()
@@ -1071,3 +1082,24 @@ def _force_Ex_Ey_degeneracy_(dr, orbsym):
             else:
                 dr[Ex[:,None] & Ex] = dr_y
     return dr
+
+
+def _mo_matches_ovlp(mo_coeff, s1e):
+    nao = s1e.shape[0]
+    if isinstance(mo_coeff, numpy.ndarray) and mo_coeff.ndim == 2:
+        return mo_coeff.shape[0] == nao
+    return (len(mo_coeff) == 2 and
+            mo_coeff[0].shape[0] == nao and
+            mo_coeff[1].shape[0] == nao)
+
+def _is_mo_orthonormal(mo_coeff, s1e, tol=1e-6):
+    if not _mo_matches_ovlp(mo_coeff, s1e):
+        return False
+    mos = (mo_coeff,) if (isinstance(mo_coeff, numpy.ndarray) and
+                          mo_coeff.ndim == 2) else mo_coeff
+    for mo in mos:
+        nmo = mo.shape[1]
+        ovlp = reduce(numpy.dot, (mo.conj().T, s1e, mo))
+        if numpy.linalg.norm(ovlp - numpy.eye(nmo)) > tol * max(1, numpy.sqrt(nmo)):
+            return False
+    return True
