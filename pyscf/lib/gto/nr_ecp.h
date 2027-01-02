@@ -14,7 +14,7 @@
 #define EXPCUTOFF       39   // 1e-17
 #define CLOSE_ENOUGH(x, y)      (fabs(x-y) <= 1e-12 * fmax(fabs(x), fabs(y)))
 #define SQUARE(r)       (r[0]*r[0]+r[1]*r[1]+r[2]*r[2])
-#define CART_CUM        (455+1) // upto l = 12
+#define CART_CUM        816     // up to l = 15, sum of (l+1)*(l+2)/2
 #define K_TAYLOR_MAX    7
 #define K_TAB_COL       24      // >= (7*2+1+K_TAYLOR_MAX)
 #define K_TAB_ENTRIES   400

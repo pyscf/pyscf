@@ -38,6 +38,9 @@ BAS_SLOTS  = 8
 NGRIDS     = 11
 PTR_GRIDS  = 12
 
+# The highest angular function in the tables of pyscf/lib/gto/nr_ecp.c
+ECP_ANG_MAX = 15
+
 def getints(intor_name, atm, bas, env, shls_slice=None, comp=None, hermi=0,
             aosym='s1', ao_loc=None, cintopt=None, out=None):
     r'''1e and 2e integral generator.
@@ -489,6 +492,9 @@ def getints2c(intor_name, atm, bas, env, shls_slice=None, comp=1, hermi=0,
     naoi = ao_loc[i1] - ao_loc[i0]
     naoj = ao_loc[j1] - ao_loc[j0]
 
+    if intor_name.startswith('ECP'):
+        _check_ecp_angular(intor_name, bas[i0:i1], bas[j0:j1], _get_ecpbas(bas, env))
+
     if 'int1e_grids' in intor_name:
         shape = (int(env[NGRIDS]), naoi, naoj, comp)
         prefix = 'GTOgrids_'
@@ -525,6 +531,41 @@ def getints2c(intor_name, atm, bas, env, shls_slice=None, comp=1, hermi=0,
     if comp == 1:
         mat = mat[0]
     return mat
+
+def _get_ecpbas(bas, env):
+    # The ECP shells are appended to bas. See also Mole.intor
+    AS_ECPBAS_OFFSET = 18  # from gto/mole.py
+    AS_NECPBAS = 19
+    offset = int(env[AS_ECPBAS_OFFSET])
+    return bas[offset:offset+int(env[AS_NECPBAS])]
+
+def _check_ecp_angular(intor_name, ibas, jbas, ecpbas):
+    '''Raise an error if the ECP integrals need angular functions beyond those
+    supported by pyscf/lib/gto/nr_ecp.c. Its buffers would overflow.
+    '''
+    if len(ibas) == 0 or len(jbas) == 0 or len(ecpbas) == 0:
+        return
+    li = ibas[:,ANG_OF].max()
+    lj = jbas[:,ANG_OF].max()
+    lc = ecpbas[:,ANG_OF].max()
+    # Each derivative raises the angular momentum of the shell by one
+    if 'ipnucip' in intor_name or 'iprinvip' in intor_name:
+        li += 1
+        lj += 1
+    elif 'ipip' in intor_name:
+        li += 2
+    elif '_ip' in intor_name or '_ig' in intor_name:
+        li += 1
+
+    if intor_name.startswith('ECPso'):
+        # The local part may be evaluated as a projector of l = lc + 1
+        lmax = max(li, lj) + lc + 1
+    else:
+        lmax = max(li + lj, li + lc, lj + lc)
+    if lmax > ECP_ANG_MAX:
+        raise NotImplementedError(
+            f'{intor_name} requires angular functions up to l={lmax}. '
+            f'ECP integrals only support l<={ECP_ANG_MAX}')
 
 def getints3c(intor_name, atm, bas, env, shls_slice=None, comp=1,
               aosym='s1', ao_loc=None, cintopt=None, out=None):
@@ -785,6 +826,9 @@ def getints_by_shell(intor_name, shls, atm, bas, env, comp=1):
         assert (len(shls) == 2)
         di = num_cgto_of(shls[0])
         dj = num_cgto_of(shls[1])
+        if intor_name.startswith('ECP'):
+            _check_ecp_angular(intor_name, bas[shls[0]:shls[0]+1],
+                               bas[shls[1]:shls[1]+1], _get_ecpbas(bas, env))
         buf = numpy.empty((di,dj,comp), dtype, order='F')
         fintor = getattr(libcgto, intor_name)
         fintor(buf.ctypes.data_as(ctypes.c_void_p),
