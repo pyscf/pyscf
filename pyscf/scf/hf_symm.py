@@ -158,7 +158,7 @@ def canonicalize(mf, mo_coeff, mo_occ, fock=None):
     coreidx = mo_occ == 2
     viridx = mo_occ == 0
     openidx = ~(coreidx | viridx)
-    mo = numpy.empty_like(mo_coeff)
+    mo = numpy.empty_like(mo_coeff, dtype=numpy.result_type(mo_coeff, fock))
     mo_e = numpy.empty(mo_occ.size)
 
     if getattr(mo_coeff, 'orbsym', None) is not None:

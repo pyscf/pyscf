@@ -472,6 +472,45 @@ H     0    0.757    0.587'''
         e, c = n2_uhf.canonicalize(n2mf.mo_coeff, n2mf.mo_occ)
         self.assertAlmostEqual(abs(e - n2mf.mo_energy).max(), 0, 6)
 
+    def test_canonicalize_complex_fock(self):
+        # Issue #3581: real orbitals canonicalized with a complex Hermitian Fock matrix
+        Lz = mol.intor('int1e_cg_irxp', comp=3)[2]
+        fock = mf.get_fock() - 0.5j * 1e-3 * numpy.array([Lz, Lz])
+        s = mf.get_ovlp()
+        dm_in = mf.make_rdm1(mf.mo_coeff, mf.mo_occ)
+        for mo_in, fock_in in ((mf.mo_coeff, fock),
+                               ((mf.mo_coeff[0], mf.mo_coeff[1]), (fock[0], fock[1]))):
+            e, c = mf.canonicalize(mo_in, mf.mo_occ, fock=fock_in)
+            self.assertEqual(c.dtype, numpy.complex128)
+            for spin in (0, 1):
+                self.assertAlmostEqual(
+                    abs(c[spin].conj().T @ s @ c[spin] - numpy.eye(c[spin].shape[1])).max(), 0, 12)
+            self.assertAlmostEqual(abs(mf.make_rdm1(c, mf.mo_occ) - dm_in).max(), 0, 12)
+
+        _, c_real = mf.canonicalize(mf.mo_coeff, mf.mo_occ)
+        self.assertEqual(c_real.dtype, numpy.float64)
+
+        # Symmetry-adapted UHF (with and without orbsym tag)
+        mol_cs = gto.M(atom='O 0 0 0; H 0.757 0.587 0; H -0.757 0.587 0',
+                       basis='sto-3g', symmetry='Cs', verbose=0)
+        mf_cs = scf.UHF(mol_cs).run(conv_tol=1e-10)
+        Lz_cs = mol_cs.intor('int1e_cg_irxp', comp=3)[2]
+        fock_cs = mf_cs.get_fock() - 0.5j * 1e-3 * numpy.array([Lz_cs, Lz_cs])
+        s_cs = mf_cs.get_ovlp()
+        dm_cs = mf_cs.make_rdm1(mf_cs.mo_coeff, mf_cs.mo_occ)
+        mo_no_tag = (numpy.asarray(mf_cs.mo_coeff[0]), numpy.asarray(mf_cs.mo_coeff[1]))
+        for mo_in in (mf_cs.mo_coeff, mo_no_tag):
+            e_cs, c_cs = mf_cs.canonicalize(mo_in, mf_cs.mo_occ, fock=fock_cs)
+            for spin in (0, 1):
+                self.assertEqual(c_cs[spin].dtype, numpy.complex128)
+                self.assertAlmostEqual(
+                    abs(c_cs[spin].conj().T @ s_cs @ c_cs[spin] - numpy.eye(c_cs[spin].shape[1])).max(),
+                    0, 12)
+            self.assertAlmostEqual(abs(mf_cs.make_rdm1(c_cs, mf_cs.mo_occ) - dm_cs).max(), 0, 12)
+        _, c_cs_real = mf_cs.canonicalize(mf_cs.mo_coeff, mf_cs.mo_occ)
+        self.assertEqual(c_cs_real[0].dtype, numpy.float64)
+        self.assertEqual(c_cs_real[1].dtype, numpy.float64)
+
     def test_energy_tot1(self):
         e = n2mf.energy_tot(n2mf.make_rdm1())
         self.assertAlmostEqual(e, n2mf.e_tot, 9)

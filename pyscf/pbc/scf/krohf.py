@@ -231,7 +231,8 @@ def canonicalize(mf, mo_coeff_kpts, mo_occ_kpts, fock=None):
         dm = mf.make_rdm1(mo_coeff_kpts, mo_occ_kpts)
         fock = mf.get_fock(dm=dm)
 
-    mo_coeff = np.zeros_like(mo_coeff_kpts)
+    dtype = np.result_type(*mo_coeff_kpts, *fock)
+    mo_coeff = np.zeros_like(mo_coeff_kpts, dtype=dtype)
     mo_energy = np.full(mo_occ_kpts.shape, pbchf.INVALID_ORBITAL_ENERGY)
     for k, mo in enumerate(mo_coeff_kpts):
         coreidx = mo_occ_kpts[k] == 2
