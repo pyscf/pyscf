@@ -185,6 +185,14 @@ class KnownValues(unittest.TestCase):
         e, c1 = sol.kernel(h1e, eri, norb, nelec, nroots=4)
         self.assertAlmostEqual(abs(eref[[0,1,3,5]] - e).max(), 0, 8)
 
+    def test_small_system_large_orbital_space(self):
+        # One determinant
+        norb = 64
+        h1e = numpy.diag(numpy.arange(norb) * .1)
+        eri = numpy.zeros((norb*(norb+1)//2,)*2)
+        e = fci.direct_spin0.kernel(h1e, eri, norb, (norb,norb))[0]
+        self.assertAlmostEqual(e, h1e.trace()*2, 9)
+
 
 if __name__ == "__main__":
     print("Full Tests for spin0")

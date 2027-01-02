@@ -239,6 +239,71 @@ Li    P
         mc.kernel(mo, ci0=ci0)
         self.assertAlmostEqual(mc.e_cas, -4.205889578214524, 9)
 
+    def test_csf2civec_large_orbital_space(self):
+        # For 64 or more orbitals, make_strings lists the occupied orbitals of
+        # each string instead of packing them in an int64
+        for norb in (63, 64, 65):
+            # sigma orbitals, then degenerate pairs that reach the last orbital
+            orbsym = numpy.array([0]*(norb-12) + [2, 3, 7, 6, 10, 11]*2)
+            degen_mapping = numpy.arange(norb)
+            for i in range(norb-12, norb, 2):
+                degen_mapping[i:i+2] = i+1, i
+            strs = cistring.make_strings(range(norb), 2)
+            u = direct_spin1_symm._cyl_sym_orbital_rotation(orbsym, degen_mapping)
+            p, q = numpy.asarray(cistring.gen_occslst(range(norb), 2)).T
+            for i, j in ((norb-2, norb-1), (0, norb-1)):
+                addr = cistring.str2addr(norb, 2, (1 << i) | (1 << j))
+                civec = direct_spin1_symm._cyl_sym_csf2civec(strs, addr, orbsym, degen_mapping)
+                # a two-electron determinant transforms with the 2x2 minors of u
+                ref = u[i,p]*u[j,q] - u[i,q]*u[j,p]
+                self.assertAlmostEqual(abs(ref-civec).max(), 0, 12,
+                                       f'norb={norb}, occupied orbitals {i} and {j}')
+
+    def test_sv_associated_det_large_orbital_space(self):
+        # Orbitals 63 and 64 are an (Ex, Ey) pair
+        norb = 66
+        degen_mapping = numpy.arange(norb)
+        degen_mapping[63], degen_mapping[64] = 64, 63
+        strs = cistring.make_strings(range(norb), 2)
+        # occupied orbitals, those of the associated determinant, sign
+        for occ, occ1, sign in (((63, 64), (63, 64), -1),  # the whole pair
+                                ((0, 63), (0, 64), 1),
+                                ((0, 64), (0, 63), 1)):
+            addr, s = direct_spin1_symm._sv_associated_det(
+                numpy.array(occ, dtype=numpy.int32), degen_mapping)
+            i, j = occ1
+            self.assertEqual(addr, j*(j-1)//2 + i, occ)
+            self.assertEqual(list(strs[addr]), list(occ1), occ)
+            self.assertEqual(s, sign, occ)
+
+    def test_large_orbital_space(self):
+        # H3+ with 69 orbitals (issue #3511). The references are the lowest
+        # eigenvalues of the two-electron Hamiltonian, diagonalized densely
+        # without using symmetry.
+        refs = {(2, 0): (-1.0639959320, 5), (1, 1): (-1.2694275077, 0)}
+        for symmetry, nelecs in ((True, ((2, 0), (1, 1))), ('D2h', ((2, 0),))):
+            mol = gto.M(atom='H 0 0 -1.757; H 0 0 0; H 0 0 1.757', unit='Bohr',
+                        basis='aug-cc-pvtz', charge=1, spin=2, symmetry=symmetry,
+                        verbose=0)
+            mf = scf.RHF(mol).run()
+            norb = mf.mo_coeff.shape[1]
+            h1 = mf.mo_coeff.T.dot(mf.get_hcore()).dot(mf.mo_coeff)
+            eri = ao2mo.kernel(mol, mf.mo_coeff)
+            for nelec in nelecs:
+                eref, wfnsym = refs[nelec]
+                sol = direct_spin1_symm.FCI(mol)
+                e, c = sol.kernel(h1, eri, norb, nelec, orbsym=mf.orbsym,
+                                  ecore=mol.energy_nuc())
+                case = f'symmetry={symmetry}, nelec={nelec}'
+                self.assertTrue(sol.converged, case)
+                self.assertAlmostEqual(e, eref, 8, case)
+                self.assertEqual(sol.guess_wfnsym(norb, nelec, c), wfnsym, case)
+                # Passing wfnsym takes the branch that checks it against c
+                self.assertEqual(sol.guess_wfnsym(norb, nelec, c, wfnsym=wfnsym), wfnsym, case)
+                if wfnsym != 0:
+                    with self.assertRaises(lib.exceptions.WfnSymmetryError, msg=case):
+                        sol.guess_wfnsym(norb, nelec, c, wfnsym=0)
+
 if __name__ == "__main__":
     print("Full Tests for spin1-symm")
     unittest.main()

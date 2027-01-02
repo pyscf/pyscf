@@ -180,9 +180,6 @@ def absorb_h1e(h1e, eri, norb, nelec, fac=1):
             ao2mo.restore(4, h2e_bb, norb) * fac)
 
 def pspace(h1e, eri, norb, nelec, hdiag=None, np=400):
-    if norb >= 64:
-        raise NotImplementedError('norb >= 64')
-
     if h1e[0].dtype == numpy.complex128 or eri[0].dtype == numpy.complex128:
         raise NotImplementedError('Complex Hamiltonian')
 
@@ -206,9 +203,17 @@ def pspace(h1e, eri, norb, nelec, hdiag=None, np=400):
             addr = numpy.argsort(hdiag)[:np]
     addra = addr // nb
     addrb = addr % nb
+    np = len(addr)
+    if norb >= 64:
+        occsa = cistring.gen_occslst(range(norb), neleca)[addra]
+        occsb = cistring.gen_occslst(range(norb), nelecb)[addrb]
+        h0 = direct_spin1._pspace_h0_occslst(h1e_a, h1e_b, g2e_aa, g2e_ab, g2e_bb,
+                                             occsa, occsb)
+        h0[numpy.diag_indices(np)] = hdiag[addr]
+        return addr, h0
+
     stra = cistring.addrs2str(norb, neleca, addra)
     strb = cistring.addrs2str(norb, nelecb, addrb)
-    np = len(addr)
     h0 = numpy.zeros((np,np))
     libfci.FCIpspace_h0tril_uhf(h0.ctypes.data_as(ctypes.c_void_p),
                                 h1e_a.ctypes.data_as(ctypes.c_void_p),

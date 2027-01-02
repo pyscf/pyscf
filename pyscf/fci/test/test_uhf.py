@@ -97,6 +97,41 @@ class KnownValues(unittest.TestCase):
         e, c = fci.direct_uhf.kernel(h1es, g2es, norb, neleci)
         self.assertAlmostEqual(e, -8.7498253981782, 8)
 
+    def test_pspace_large_orbital_space(self):
+        # 6 orbitals embedded in 66 orbitals. The other orbitals are too high to
+        # enter pspace. The reference comes from the C code, which pspace does
+        # not call for 64 or more orbitals.
+        rng = numpy.random.default_rng(3511)
+        h1 = rng.random((2,6,6))
+        h1 = h1 + h1.transpose(0,2,1)
+        eri_aa, eri_ab, eri_bb = (ao2mo.restore(1, x, 6) for x in rng.random((3,21,21)))
+        eri = (eri_aa + eri_aa.transpose(2,3,0,1), eri_ab,
+               eri_bb + eri_bb.transpose(2,3,0,1))
+        norb = 66
+        orbs = [0, 1, 62, 63, 64, 65]
+        h1_large = numpy.array([numpy.eye(norb) * 1e3] * 2)
+        eri_large = numpy.zeros((3,norb,norb,norb,norb))
+        for i in range(2):
+            h1_large[i][numpy.ix_(orbs, orbs)] = h1[i]
+        for i in range(3):
+            eri_large[i][numpy.ix_(orbs, orbs, orbs, orbs)] = eri[i]
+        for nelec in ((3, 1), (1, 3)):
+            ref = fci.direct_uhf.pspace(h1, eri, 6, nelec)[1]
+            addr, h = fci.direct_uhf.pspace(h1_large, eri_large, norb, nelec, np=len(ref))
+            idx = addr.argsort()
+            self.assertAlmostEqual(abs(h[idx[:,None],idx] - ref).max(), 0, 12, nelec)
+
+    def test_small_system_large_orbital_space(self):
+        # Systems smaller than pspace_size are diagonalized exactly. Davidson
+        # iterations miss this ground state, because its two orbitals are not
+        # coupled to the initial guess.
+        norb = 64
+        h1 = numpy.diag(numpy.arange(norb) * .1)
+        h1[-2,-3] = h1[-3,-2] = -10
+        eri = numpy.zeros((norb*(norb+1)//2,)*2)
+        e = fci.direct_uhf.kernel((h1*2, h1), (eri, eri, eri), norb, (0, 1))[0]
+        self.assertAlmostEqual(e, numpy.linalg.eigvalsh(h1)[0], 9)
+
     def test_hdiag(self):
         hdiagref = fci.direct_spin1.make_hdiag(h1er, g2er, norb, nelecr)
         hdiag = fci.direct_uhf.make_hdiag(h1es, g2es, norb, nelecr)

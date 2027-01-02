@@ -249,11 +249,6 @@ def kernel_ms0(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     pspace_size = min(num_dets, pspace_size)
     nroots = min(num_dets, nroots)
     na = cistring.num_strings(norb, nelec[0])
-    addr = [0]
-    pw = pv = None
-    if pspace_size > 0 and norb < 64:
-        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
-        pw, pv = fci.eig(h0)
 
     if getattr(fci, 'sym_allowed_idx', None):
         # Remove symmetry forbidden elements
@@ -262,6 +257,14 @@ def kernel_ms0(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     else:
         sym_idx = None
         civec_size = num_dets
+
+    addr = [0]
+    pw = pv = None
+    small_system = pspace_size >= civec_size and ci0 is None and not davidson_only
+    # For 64 or more orbitals, pspace is built only if it is to be the solution
+    if pspace_size > 0 and (norb < 64 or small_system):
+        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
+        pw, pv = fci.eig(h0)
 
     if max_memory < num_dets*6*8e-6:
         log.warn('Not enough memory for FCI solver. '

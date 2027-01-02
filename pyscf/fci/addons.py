@@ -236,14 +236,12 @@ def cylindrical_init_guess(mol, norb, nelec, orbsym, wfnsym=0, singlet=True,
 
 
 def _symmetrize_wfn(ci, strsa, strsb, orbsym, wfnsym=0):
-    ci = ci.reshape(strsa.size,strsb.size)
-    airreps = numpy.zeros(strsa.size, dtype=numpy.int32)
-    birreps = numpy.zeros(strsb.size, dtype=numpy.int32)
-    orbsym_in_d2h = numpy.asarray(orbsym) % 10
+    # Imported here because direct_spin1_symm imports this module
+    from pyscf.fci.direct_spin1_symm import _gen_strs_irrep
+    ci = ci.reshape(len(strsa),len(strsb))
+    airreps = _gen_strs_irrep(strsa, orbsym)
+    birreps = _gen_strs_irrep(strsb, orbsym)
     wfnsym_in_d2h = wfnsym % 10
-    for i, ir in enumerate(orbsym_in_d2h):
-        airreps[numpy.bitwise_and(strsa, 1 << i) > 0] ^= ir
-        birreps[numpy.bitwise_and(strsb, 1 << i) > 0] ^= ir
     mask = (airreps.reshape(-1,1) ^ birreps) == wfnsym_in_d2h
     ci1 = numpy.zeros_like(ci)
     ci1[mask] = ci[mask]
@@ -280,6 +278,9 @@ def _guess_wfnsym(ci, strsa, strsb, orbsym):
     idx = abs(ci).argmax()
     stra = strsa[idx // nb]
     strb = strsb[idx % nb ]
+    if numpy.ndim(strsa) == 2:  # occupied-orbital lists (64 or more orbitals)
+        stra = sum(1 << int(i) for i in stra)
+        strb = sum(1 << int(i) for i in strb)
 
     orbsym_in_d2h = numpy.asarray(orbsym) % 10  # convert to D2h irreps
     airrep = 0

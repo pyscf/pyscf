@@ -205,12 +205,66 @@ def absorb_h1e(h1e, eri, norb, nelec, fac=1):
         h2e[:,:,k,k] += f1e
     return ao2mo.restore(4, h2e, norb) * fac
 
+def _pspace_h0_occslst(h1e_a, h1e_b, g2e_aa, g2e_ab, g2e_bb, occsa, occsb):
+    '''Off-diagonal elements of the pspace Hamiltonian, for determinants given as
+    sorted lists of occupied orbitals (see cistring.gen_occslst).
+
+    The Slater-Condon rules are the same as in the C function
+    FCIpspace_h0tril_uhf, whose 64-bit strings hold up to 63 orbitals.
+    '''
+    np, norb = len(occsa), len(h1e_a)
+
+    def tables(occs):
+        # Occupation numbers of each determinant, position of each orbital in its
+        # list, and number of electrons to be moved between two determinants
+        occ = numpy.zeros((np,norb), dtype=int)
+        occ[numpy.arange(np)[:,None],occs] = 1
+        return occ, occ.cumsum(axis=1), occs.shape[1] - occ.dot(occ.T)
+
+    def excitations(occ, pos, i, j, n):
+        # Determinant i has n electrons in the orbitals p. In determinants j they
+        # are in the orbitals q. The sign is the parity of the permutations that
+        # move p and q to the front of the lists.
+        p = numpy.where(occ[i] > occ[j])[1].reshape(-1,n)
+        q = numpy.where(occ[i] < occ[j])[1].reshape(-1,n)
+        return p, q, (-1.) ** (pos[i,p] + pos[j[:,None],q]).sum(axis=1)
+
+    occa, posa, na = tables(occsa)
+    occb, posb, nb = tables(occsb)
+    h0 = numpy.zeros((np,np))
+    for i in range(np):
+        ka = occsa[i]
+        kb = occsb[i]
+
+        j = numpy.where((na[i] == 1) & (nb[i] == 0))[0]
+        p, q, sign = excitations(occa, posa, i, j, 1)
+        h0[i,j] = sign * (h1e_a[p,q][:,0] + g2e_ab[p,q,kb,kb].sum(axis=1)
+                          + (g2e_aa[p,q,ka,ka] - g2e_aa[p,ka,ka,q]).sum(axis=1))
+
+        j = numpy.where((na[i] == 0) & (nb[i] == 1))[0]
+        p, q, sign = excitations(occb, posb, i, j, 1)
+        h0[i,j] = sign * (h1e_b[p,q][:,0] + g2e_ab[ka,ka,p,q].sum(axis=1)
+                          + (g2e_bb[p,q,kb,kb] - g2e_bb[p,kb,kb,q]).sum(axis=1))
+
+        j = numpy.where((na[i] == 2) & (nb[i] == 0))[0]
+        p, q, sign = excitations(occa, posa, i, j, 2)
+        (p, r), (q, s) = p.T, q.T
+        h0[i,j] = sign * (g2e_aa[p,q,r,s] - g2e_aa[p,s,r,q])
+
+        j = numpy.where((na[i] == 0) & (nb[i] == 2))[0]
+        p, q, sign = excitations(occb, posb, i, j, 2)
+        (p, r), (q, s) = p.T, q.T
+        h0[i,j] = sign * (g2e_bb[p,q,r,s] - g2e_bb[p,s,r,q])
+
+        j = numpy.where((na[i] == 1) & (nb[i] == 1))[0]
+        p, q, signa = excitations(occa, posa, i, j, 1)
+        r, s, signb = excitations(occb, posb, i, j, 1)
+        h0[i,j] = signa * signb * g2e_ab[p,q,r,s][:,0]
+    return h0
+
 def pspace(h1e, eri, norb, nelec, hdiag=None, np=400):
     '''pspace Hamiltonian to improve Davidson preconditioner. See, CPL, 169, 463
     '''
-    if norb >= 64:
-        raise NotImplementedError('norb >= 64')
-
     if h1e.dtype == numpy.complex128 or eri.dtype == numpy.complex128:
         raise NotImplementedError('Complex Hamiltonian')
 
@@ -230,9 +284,16 @@ def pspace(h1e, eri, norb, nelec, hdiag=None, np=400):
         except AttributeError:
             addr = numpy.argsort(hdiag)[:np].copy()
     addra, addrb = divmod(addr, nb)
+    np = len(addr)
+    if norb >= 64:
+        occsa = cistring.gen_occslst(range(norb), neleca)[addra]
+        occsb = cistring.gen_occslst(range(norb), nelecb)[addrb]
+        h0 = _pspace_h0_occslst(h1e, h1e, eri, eri, eri, occsa, occsb)
+        h0[numpy.diag_indices(np)] = hdiag[addr]
+        return addr, h0
+
     stra = cistring.addrs2str(norb, neleca, addra)
     strb = cistring.addrs2str(norb, nelecb, addrb)
-    np = len(addr)
     h0 = numpy.zeros((np,np))
     libfci.FCIpspace_h0tril(h0.ctypes.data_as(ctypes.c_void_p),
                             h1e.ctypes.data_as(ctypes.c_void_p),
@@ -660,12 +721,6 @@ def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     hdiag = fci.make_hdiag(h1e, eri, norb, nelec, compress=False).ravel()
     num_dets = hdiag.size
     pspace_size = min(num_dets, pspace_size)
-    addr = [0]
-    pw = pv = None
-    if pspace_size > 0 and norb < 64:
-        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
-        pw, pv = fci.eig(h0)
-        pspace_size = len(addr)
 
     if getattr(fci, 'sym_allowed_idx', None):
         # Remove symmetry forbidden elements
@@ -674,6 +729,15 @@ def kernel_ms1(fci, h1e, eri, norb, nelec, ci0=None, link_index=None,
     else:
         sym_idx = None
         civec_size = num_dets
+
+    addr = [0]
+    pw = pv = None
+    small_system = pspace_size >= civec_size and ci0 is None and not davidson_only
+    # For 64 or more orbitals, pspace is built only if it is to be the solution
+    if pspace_size > 0 and (norb < 64 or small_system):
+        addr, h0 = fci.pspace(h1e, eri, norb, nelec, hdiag, pspace_size)
+        pw, pv = fci.eig(h0)
+        pspace_size = len(addr)
 
     if max_memory < civec_size*6*8e-6:
         log.warn('Not enough memory for FCI solver. '
