@@ -715,7 +715,8 @@ class KnownValues(unittest.TestCase):
         self.assertTrue(mf.converged)
 
         # At fixed AO density, the CPU Hessian keeps the grid fixed for the
-        # energy curvature and moves it with the atoms for the Fock derivative.
+        # mixed energy derivatives and moves it with the atoms for the Fock
+        # derivative.
         dm = mf.make_rdm1().sum(axis=0)
         eps = 1e-4
         energies, moving_energies, potentials = [], [], []
@@ -731,8 +732,17 @@ class KnownValues(unittest.TestCase):
                 _, e, v = mf._numint.nr_nlc_vxc(m, grids, mf.xc, dm)
                 moving_energies.append(e)
                 potentials.append(v)
-        e2 = (energies[0] - 2*energies[1] + energies[2]) / eps**2
         v1 = (potentials[1] - potentials[0]) / (2*eps)
+
+        # The diagonal block is minus the mixed derivative between this atom and
+        # all the other atoms.
+        e2 = 0
+        for s2, s01 in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            coords = mol.atom_coords()
+            coords[2, 1] += s2 * eps
+            coords[:2, 1] += s01 * eps
+            m = mol.set_geom_(coords, unit='Bohr', inplace=False)
+            e2 -= s2 * s01 * mf._numint.nr_nlc_vxc(m, mf.nlcgrids, mf.xc, dm)[1] / (4*eps**2)
 
         # Subtract at the same orbitals to isolate the VV10 terms.
         for response, values in ((False, energies), (True, moving_energies)):

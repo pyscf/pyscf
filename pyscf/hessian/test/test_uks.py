@@ -94,6 +94,12 @@ def finite_partial_diff(mf):
     natm = mol.natm
     e2ref = [grad_partial_R(ia, .5e-3) for ia in range(mol.natm)]
     e2ref = numpy.asarray(e2ref).reshape(natm,3,natm,3).transpose(0,2,1,3)
+    # The grids do not move here. Moving one atom away from its own grids is not
+    # accurate. Move all the other atoms in the opposite direction instead.
+    for ia in range(natm):
+        e2ref[ia,ia] = 0
+        diag = -e2ref[:,ia].sum(axis=0)
+        e2ref[ia,ia] = (diag + diag.T) * .5
     return e2ref
 
 class KnownValues(unittest.TestCase):
@@ -134,19 +140,32 @@ class KnownValues(unittest.TestCase):
                               for v, d in zip(vxc, dm)) * 2
                     self.assertAlmostEqual(abs(de[ia,ja] - ref).max(), 0, 9)
 
+    def test_heavy_atom_hess(self):
+        # Without grid response, the diagonal blocks of heavy atoms were not accurate
+        mol = gto.M(atom='Br 0 0 0; H 0 0 1.41', basis='sto-3g', charge=-1, spin=1, verbose=0)
+        mf_nlc = mol.UKS(xc='tpss').set(nlc='vv10')
+        mf_nlc.nlcgrids.level = 0
+        for mf in (mol.UKS(xc='tpss'), mol.UKS(xc='tpss').density_fit(), mf_nlc):
+            mf.conv_tol = 1e-12
+            mf.kernel()
+            hess = mf.Hessian().kernel()
+            g_scanner = mf.nuc_grad_method().set(grid_response=True).as_scanner()
+            e1 = g_scanner(mol.set_geom_('Br 0 0 0.001; H 0 0 1.41', inplace=False))[1]
+            e2 = g_scanner(mol.set_geom_('Br 0 0 -.001; H 0 0 1.41', inplace=False))[1]
+            self.assertAlmostEqual(abs(hess[0,:,2] - (e1-e2)/2e-3*lib.param.BOHR).max(), 0, 3)
+
     def test_finite_diff_lda_hess(self):
         mf = dft.UKS(mol)
         mf.conv_tol = 1e-14
         e0 = mf.kernel()
         hess = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(hess), -0.8503072107510495, 4)
+        self.assertAlmostEqual(lib.fp(hess), -0.8504489963, 4)
 
         g_scanner = mf.nuc_grad_method().as_scanner()
         pmol = mol.copy()
         e1 = g_scanner(pmol.set_geom_('O  0. 0. 0.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))[1]
         e2 = g_scanner(pmol.set_geom_('O  0. 0. -.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))[1]
-        #FIXME: errors seems too big
-        self.assertAlmostEqual(abs(hess[0,:,2] - (e1-e2)/2e-4*lib.param.BOHR).max(), 0, 3)
+        self.assertLess(abs(hess[0,:,2] - (e1-e2)/2e-4*lib.param.BOHR).max(), 1e-4)
 
     def test_finite_diff_b3lyp_hess(self):
         mf = dft.UKS(mol)
@@ -155,14 +174,13 @@ class KnownValues(unittest.TestCase):
         e0 = mf.kernel()
         mf.conv_tol_cpscf = 1e-9
         hess = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(hess), -0.8208641727673912, 5)
+        self.assertAlmostEqual(lib.fp(hess), -0.8209788350, 5)
 
         g_scanner = mf.nuc_grad_method().as_scanner()
         pmol = mol.copy()
         e1 = g_scanner(pmol.set_geom_('O  0. 0. 0.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))[1]
         e2 = g_scanner(pmol.set_geom_('O  0. 0. -.0001; 1  0. -0.757 0.587; 1  0. 0.757 0.587'))[1]
-        #FIXME: errors seems too big
-        self.assertAlmostEqual(abs(hess[0,:,2] - (e1-e2)/2e-4*lib.param.BOHR).max(), 0, 3)
+        self.assertLess(abs(hess[0,:,2] - (e1-e2)/2e-4*lib.param.BOHR).max(), 1e-4)
 
     @unittest.skipIf(dftd3 is None, "requires the dftd3 library")
     def test_finite_diff_b3lyp_d3_hess_high_cost(self):
@@ -202,7 +220,7 @@ class KnownValues(unittest.TestCase):
         mf.xc = 'wb97x'
         e0 = mf.kernel()
         hess = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(hess), -0.8207572641132195, 4)
+        self.assertAlmostEqual(lib.fp(hess), -0.8211731615, 4)
 
         g_scanner = mf.nuc_grad_method().as_scanner()
         pmol = mol.copy()
@@ -257,7 +275,7 @@ class KnownValues(unittest.TestCase):
         mf.conv_tol = 1e-14
         mf.kernel()
         e2 = mf.Hessian().kernel()
-        self.assertAlmostEqual(lib.fp(e2), -0.1846235372107723, 3)
+        self.assertAlmostEqual(lib.fp(e2), -0.1827845920, 3)
         e2ref = finite_diff(mf)
         #FIXME: errors seems too big
         self.assertAlmostEqual(abs(e2-e2ref).max(), 0, 2)
@@ -330,7 +348,11 @@ class KnownValues(unittest.TestCase):
             other.conv_tol = 1e-12
             other.kernel(dm0=mf.make_rdm1())
             forces.append(other.nuc_grad_method().kernel())
-        numpy.testing.assert_allclose(hess[1, :, 2, :], (forces[0]-forces[1])/(2*eps), atol=2e-6)
+        ref = (forces[0]-forces[1])/(2*eps)
+        numpy.testing.assert_allclose(hess[1, 0, 2], ref[0], atol=2e-6)
+        # With fixed quadrature points, the force on the displaced atom is not
+        # accurate. It must be opposite to the force on the other atom.
+        numpy.testing.assert_allclose(hess[1, 1, 2], -ref[0], atol=3e-4)
 
 
 if __name__ == "__main__":
