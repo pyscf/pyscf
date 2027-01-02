@@ -70,3 +70,7 @@ cornell_shci = ["pyscf-cornell-shci"]
 fciqmcscf = ["pyscf-fciqmc"] # broken
 tblis = ["pyscf-tblis"]
 shciscf = ["pyscf-shciscf"] # broken
+
+[tool.uv.sources]
+pyscf-cornell-shci = { git = "https://github.com/pyscf/cornell-shci" }
+pyscf-fciqmc = { git = "https://github.com/pyscf/fciqmc" }
